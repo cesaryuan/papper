@@ -57,7 +57,19 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
+# Keep line tables for workspace crates while disabling debuginfo for external
+# dependencies and build scripts/proc-macros to prevent target/debug bloat.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.build-override]
+debug = 0
+
+[profile.dev.package."*"]
+debug = 0
+
 # Debug HTML clients and services hash their full executable to detect upgrades.
 # Optimize the hash implementation without disabling application debug checks.
 [profile.dev.package.sha2]
 opt-level = 3
+debug = 0
