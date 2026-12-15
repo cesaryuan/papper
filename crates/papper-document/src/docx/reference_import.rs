@@ -401,12 +401,11 @@ impl<'a> SourceStyles<'a> {
                     preserve_missing_paragraph_spacing(&mut formatting);
                 }
                 // Keep the heading role for a source style matched by name.
-                if formatting.child("w:outlineLvl").is_none() {
-                    if let Some(level) =
+                if formatting.child("w:outlineLvl").is_none()
+                    && let Some(level) =
                         target.child(name).and_then(|old| old.child("w:outlineLvl"))
-                    {
-                        formatting.push(level.clone());
-                    }
+                {
+                    *formatting.word("w:outlineLvl") = level.clone();
                 }
             }
             remove_source_structure(&mut formatting);

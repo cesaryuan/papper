@@ -83,6 +83,27 @@ impl Drop for OwnedDocument {
     }
 }
 
+/// Close the self-launched Word application when it was not already running.
+struct OwnedApplication {
+    application: IDispatch,
+    created: bool,
+}
+impl Drop for OwnedApplication {
+    fn drop(&mut self) {
+        if self.created {
+            let _ = invoke(&self.application, "Quit", DISPATCH_METHOD, vec![false.into()]);
+        }
+    }
+}
+
+/// Remove the staged read-only DOCX copy after PDF export completes or fails.
+struct TempFileGuard(std::path::PathBuf);
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// Prefer the running Word instance and export one read-only input to PDF.
 pub fn export(source: &Path, output: &Path) -> Result<()> {
     // Word can return an already-open document for the same path. Open a unique
@@ -95,6 +116,7 @@ pub fn export(source: &Path, output: &Path) -> Result<()> {
             .unwrap_or("docx")
     ));
     std::fs::copy(source, &owned_source)?;
+    let _temp_guard = TempFileGuard(owned_source.clone());
     // Interface lifetimes stay on this initialized STA thread; no global Office state is changed.
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
@@ -102,22 +124,38 @@ pub fn export(source: &Path, output: &Path) -> Result<()> {
     let _apartment = Apartment;
     let class = unsafe { CLSIDFromProgID(w!("Word.Application")) }.context("Microsoft Word is required on Windows for non-PDF reply line sources; install Word or provide --manuscript-line-source PDF")?;
     let mut active = None;
-    let application: IDispatch = if unsafe { GetActiveObject(&class, None, &mut active) }.is_ok() {
-        active
-            .context("Running Word instance did not expose its application")?
-            .cast()?
-    } else {
-        unsafe { CoCreateInstance(&class, None, CLSCTX_LOCAL_SERVER) }.context(
-            "Could not attach to or start Microsoft Word; provide a PDF line source instead",
-        )?
+    let (application, created): (IDispatch, bool) =
+        if unsafe { GetActiveObject(&class, None, &mut active) }.is_ok() {
+            (
+                active
+                    .context("Running Word instance did not expose its application")?
+                    .cast()?,
+                false,
+            )
+        } else {
+            (
+                unsafe { CoCreateInstance(&class, None, CLSCTX_LOCAL_SERVER) }.context(
+                    "Could not attach to or start Microsoft Word; provide a PDF line source instead",
+                )?,
+                true,
+            )
+        };
+    let application = OwnedApplication {
+        application,
+        created,
     };
     let documents = dispatch(invoke(
-        &application,
+        &application.application,
         "Documents",
         DISPATCH_PROPERTYGET,
         Vec::new(),
     )?)?;
     let source = display_path(&owned_source.canonicalize()?);
+    let output_abs = if output.is_absolute() {
+        output.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(output)
+    };
     let document = OwnedDocument(dispatch(invoke(
         &documents,
         "Open",
@@ -133,10 +171,10 @@ pub fn export(source: &Path, output: &Path) -> Result<()> {
         &document.0,
         "ExportAsFixedFormat",
         DISPATCH_METHOD,
-        vec![display_path(output).as_str().into(), 17i32.into()],
+        vec![display_path(&output_abs).as_str().into(), 17i32.into()],
     )?;
     anyhow::ensure!(
-        output.is_file(),
+        output_abs.is_file(),
         "Word conversion did not create PDF: {}",
         output.display()
     );

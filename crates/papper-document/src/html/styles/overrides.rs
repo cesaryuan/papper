@@ -171,7 +171,7 @@ pub(super) fn normalized_style_spec(record: &Map<String, Value>) -> StyleSpec {
         before: number("space_before_pt"),
         after: number("space_after_pt"),
         alignment: record
-            .get("alignment_display")
+            .get("alignment")
             .and_then(Value::as_str)
             .map(str::to_owned),
         first_line: number("first_line_indent_chars")

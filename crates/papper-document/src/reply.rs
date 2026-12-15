@@ -45,7 +45,26 @@ pub fn reply_defaults(resources: &ResourcePaths, work: &Path, target: &str) -> R
         )
     });
     // Temporary defaults must retain paths relative to the authored pandoc directory.
-    let text = serde_yaml::to_string(&defaults)?.replace("${.}", &pandoc_path(&resources.pandoc));
+    fn replace_yaml_placeholder(value: &mut serde_yaml::Value, replacement: &str) {
+        match value {
+            serde_yaml::Value::String(text) => {
+                *text = text.replace("${.}", replacement);
+            }
+            serde_yaml::Value::Sequence(items) => {
+                for item in items {
+                    replace_yaml_placeholder(item, replacement);
+                }
+            }
+            serde_yaml::Value::Mapping(map) => {
+                for (_, item) in map.iter_mut() {
+                    replace_yaml_placeholder(item, replacement);
+                }
+            }
+            _ => {}
+        }
+    }
+    replace_yaml_placeholder(&mut defaults, &pandoc_path(&resources.pandoc));
+    let text = serde_yaml::to_string(&defaults)?;
     let target = work.join(format!("pandoc-reply-{target}.yml"));
     atomic_write(&target, text.as_bytes())?;
     Ok(target)

@@ -45,7 +45,14 @@ pub fn canonical_project(path: &Path) -> Result<PathBuf> {
         "Project path is not a directory: {}",
         path.display()
     );
-    Ok(PathBuf::from(display_path(&canonical)))
+    #[cfg(windows)]
+    {
+        Ok(PathBuf::from(display_path(&canonical)))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(canonical)
+    }
 }
 
 /// Match the legacy SHA-256 project key, including Windows case normalization.
@@ -129,7 +136,10 @@ pub fn atomic_write_with(
 /// Publish immutable imported media; a concurrent or user-edited file must never be replaced.
 pub fn publish_media(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
-    let parent = path.parent().context("Media path must have a parent")?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent)?;
     #[cfg(windows)]
     let parent = parent.canonicalize()?;

@@ -119,7 +119,7 @@ function Pandoc(document)
   if FORMAT ~= "docx" and not FORMAT:match("html") then return nil end
   local authors, affiliations = normalize(document.meta)
   if #authors == 0 then return nil end
-  local line, blocks, message = pandoc.List(), pandoc.List(), nil
+  local line, blocks, messages = pandoc.List(), pandoc.List(), {}
   for index, author in ipairs(authors) do
     if index > 1 then line:insert(pandoc.Str(", ")) end
     line:insert(pandoc.Span({ pandoc.Str(text(author.values.name)) }, pandoc.Attr("", { "author-name" })))
@@ -134,7 +134,7 @@ function Pandoc(document)
           pandoc.Attr("", {}, { ["custom-style"] = "Correspondence Text" })) }) }))
       else
         line:insert(pandoc.Superscript({ pandoc.Str("*") }))
-        message = message or sentence
+        messages[#messages + 1] = sentence
       end
     end
   end
@@ -143,7 +143,7 @@ function Pandoc(document)
     blocks:insert(paragraph({ pandoc.Superscript({ pandoc.Str(key) }), pandoc.Space(),
       pandoc.Str(affiliations[key]) }, "Affiliation", "affiliation"))
   end
-  if message then
+  for _, message in ipairs(messages) do
     blocks:insert(paragraph({ pandoc.Superscript({ pandoc.Str("*") }), pandoc.Str(message) },
       "Correspondence", "corresponding-author"))
   end

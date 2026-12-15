@@ -53,15 +53,18 @@ local function normalize_header_inlines(inlines)
       -- Preserve the DOCX behavior: only a leading nested number in level 2+
       -- headings is normalized, so ordinary dates in a title stay unchanged.
       local number, suffix = inline.text:match("^(%d+[%d%-]*%-%d+)(.*)$")
-      if number ~= nil and (suffix == "" or suffix:match("^[%s%.。]")) then
+      if number ~= nil and (suffix == "" or suffix:match("^[%s%.]") or suffix:sub(1, 3) == "。") then
         inline.text = normalize_nested_number(number) .. suffix
-        return inlines
       end
+      return inlines, true
     elseif inline.content ~= nil then
-      normalize_header_inlines(inline.content)
+      local _, done = normalize_header_inlines(inline.content)
+      if done then
+        return inlines, true
+      end
     end
   end
-  return inlines
+  return inlines, false
 end
 
 -- Pandoc-crossref may place a non-breaking space in a separate Str.

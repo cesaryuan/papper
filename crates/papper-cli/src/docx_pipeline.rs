@@ -117,9 +117,10 @@ pub(crate) fn resolved_destination(path: &Path) -> Result<PathBuf> {
         }
     }
     // Windows paths compare case-insensitively even when the final file does
-    // not exist yet and therefore cannot be canonicalized.
+    // not exist yet and therefore cannot be canonicalized. Strip \\?\ so
+    // non-existent and canonicalized paths compare consistently.
     Ok(if cfg!(windows) {
-        PathBuf::from(resolved.to_string_lossy().to_lowercase())
+        PathBuf::from(papper_core::paths::display_path(&resolved).to_lowercase())
     } else {
         resolved
     })

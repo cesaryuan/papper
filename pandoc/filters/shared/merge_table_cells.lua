@@ -29,18 +29,54 @@ local function merge_left(row)
   return count
 end
 
--- Consume upward-merge markers across the accumulated table rows.
+-- Consume upward-merge markers within one table section using physical grid columns.
 local function merge_up(rows)
   local count = 0
-  for row_index = #rows, 2, -1 do
-    local row = rows[row_index]
-    local above = rows[row_index - 1]
-    for cell_index = #row.cells, 1, -1 do
-      local marker = row.cells[cell_index]
-      if cell_text(marker) == "!^!" and above.cells[cell_index] ~= nil then
-        add_span(above.cells[cell_index], "row_span", marker.row_span or 1)
-        table.remove(row.cells, cell_index)
-        count = count + 1
+  local grid = {}
+  for row_index, row in ipairs(rows) do
+    grid[row_index] = grid[row_index] or {}
+    local col = 1
+    local cell_index = 1
+    while cell_index <= #row.cells do
+      while grid[row_index][col] ~= nil do
+        col = col + 1
+      end
+      local cell = row.cells[cell_index]
+      local cspan = cell.col_span or 1
+      local rspan = cell.row_span or 1
+      if cell_text(cell) == "!^!" and row_index > 1 then
+        local above = grid[row_index - 1] and grid[row_index - 1][col]
+        if above ~= nil and above.col == col and above.col_span == cspan then
+          add_span(above.cell, "row_span", rspan)
+          for r = row_index, row_index + rspan - 1 do
+            grid[r] = grid[r] or {}
+            for c = col, col + cspan - 1 do
+              grid[r][c] = above
+            end
+          end
+          table.remove(row.cells, cell_index)
+          count = count + 1
+        else
+          local entry = { cell = cell, col = col, col_span = cspan }
+          for r = row_index, row_index + rspan - 1 do
+            grid[r] = grid[r] or {}
+            for c = col, col + cspan - 1 do
+              grid[r][c] = entry
+            end
+          end
+          col = col + cspan
+          cell_index = cell_index + 1
+        end
+      else
+        local entry = { cell = cell, col = col, col_span = cspan }
+        for r = row_index, row_index + rspan - 1 do
+          grid[r] = grid[r] or {}
+          for c = col, col + cspan - 1 do
+            grid[r][c] = entry
+          end
+        end
+        col = col + cspan
+        cell_index = cell_index + 1
       end
     end
   end
@@ -56,29 +92,22 @@ local function section_rows(section)
   return section.rows or section.body or {}
 end
 
-function Table(tbl)
-  local left = 0
-  local up = 0
-  local all_rows = {}
-
-  for _, row in ipairs(section_rows(tbl.head)) do
-    left = left + merge_left(row.cells)
-    all_rows[#all_rows + 1] = row
+local function process_section(rows)
+  for _, row in ipairs(rows or {}) do
+    merge_left(row.cells)
   end
+  merge_up(rows or {})
+end
+
+function Table(tbl)
+  process_section(section_rows(tbl.head))
 
   for _, body in ipairs(tbl.bodies or {}) do
-    for _, row in ipairs(section_rows(body)) do
-      left = left + merge_left(row.cells)
-      all_rows[#all_rows + 1] = row
-    end
+    process_section(body.head)
+    process_section(section_rows(body))
   end
 
-  for _, row in ipairs(section_rows(tbl.foot)) do
-    left = left + merge_left(row.cells)
-    all_rows[#all_rows + 1] = row
-  end
-
-  up = merge_up(all_rows)
+  process_section(section_rows(tbl.foot))
 
   return tbl
 end

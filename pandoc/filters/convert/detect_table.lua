@@ -20,13 +20,21 @@ local function title(block)
   if not body then return nil end
   local number, suffix = body:match('^(%d+)(.*)$')
   local tail = (suffix or body):gsub('^%s+', '')
+  local matched_sep = false
   for _, dash in ipairs(dashes) do
     if tail:sub(1, #dash) == dash then
       local part, rest = tail:sub(#dash + 1):match('^%s*(%d+)(.*)$')
       -- A blank Word chapter field can leave a leading dash and a figure/table index.
       if not part then return nil end
       number, suffix = (number or '') .. '-' .. part, rest
+      matched_sep = true
       break
+    end
+  end
+  if not matched_sep and number then
+    local part, rest = tail:match('^%.(%d+)(.*)$')
+    if part then
+      number, suffix = number .. '.' .. part, rest
     end
   end
   if not number then return nil end

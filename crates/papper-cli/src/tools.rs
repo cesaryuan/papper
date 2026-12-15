@@ -137,27 +137,30 @@ impl ToolManager {
         {
             return Ok((pandoc.clone(), crossref.clone()));
         }
-        let system = papper_engine::find_on_path("pandoc");
-        let candidate = system
-            .clone()
-            .unwrap_or_else(|| managed_executable("pandoc"));
-        if candidate.is_file() {
-            let pandoc = ResolvedTool::ordinary(
-                "pandoc",
-                candidate,
-                if system.is_some() {
-                    "PATH"
-                } else {
-                    "~/.papper/tools"
-                },
-            );
-            if validate_tool(&pandoc).is_err() {
-                println!(
-                    "[TOOLS] Installed Pandoc is unusable or below 3.11; starting managed setup"
-                );
-                return self.setup(false);
+        let candidates = [
+            papper_engine::find_on_path("pandoc").map(|path| (path, "PATH")),
+            Some((managed_executable("pandoc"), "~/.papper/tools")),
+        ];
+        let mut usable = None;
+        let mut saw_invalid = false;
+        for (candidate, origin) in candidates.into_iter().flatten() {
+            if !candidate.is_file() {
+                continue;
             }
+            let pandoc = ResolvedTool::ordinary("pandoc", candidate, origin);
+            if validate_tool(&pandoc).is_ok() {
+                usable = Some(pandoc);
+                break;
+            }
+            saw_invalid = true;
+        }
+        if let Some(pandoc) = usable {
             self.remember(&pandoc);
+        } else if saw_invalid {
+            println!(
+                "[TOOLS] Installed Pandoc is unusable or below 3.11; starting managed setup"
+            );
+            return self.setup(false);
         }
         let crossref = self.resolve_ordinary("pandoc-crossref", None)?;
         let release = if self.cache.contains_key("pandoc") {
@@ -513,9 +516,9 @@ fn select_asset(tool: &str, release: &Value) -> Result<ReleaseAsset> {
             .get("browser_download_url")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if name.to_lowercase().contains(&preference) && !url.is_empty() {
+        if name.to_lowercase().ends_with(&preference) && !url.is_empty() {
             ensure!(
-                !name.contains(['/', '\\']) && name != "." && name != "..",
+                !name.contains(['/', '\\', ':']) && name != "." && name != "..",
                 "Unsafe release asset name"
             );
             return Ok(ReleaseAsset {
@@ -615,15 +618,18 @@ fn system_proxy() -> Option<String> {
         .ok()?;
         let proxy = output
             .lines()
-            .find_map(|line| line.split_once("REG_SZ").map(|(_, value)| value.trim()))?;
+            .find_map(|line| line.split_once("REG_SZ").map(|(_, value)| value.trim()))
+            .filter(|value| !value.is_empty())?;
         if !proxy.contains('=') {
             return Some(proxy_url(proxy));
         }
         for scheme in ["https=", "http="] {
-            if let Some(value) = proxy
-                .split(';')
-                .find_map(|entry| entry.trim().strip_prefix(scheme))
-            {
+            if let Some(value) = proxy.split(';').find_map(|entry| {
+                let entry = entry.trim();
+                let (prefix, rest) = entry.split_at_checked(scheme.len())?;
+                (prefix.eq_ignore_ascii_case(scheme) && !rest.trim().is_empty())
+                    .then_some(rest.trim())
+            }) {
                 return Some(proxy_url(value));
             }
         }
@@ -642,9 +648,14 @@ fn system_proxy() -> Option<String> {
             .filter_map(|line| line.trim().split_once(" : "))
             .collect();
         for scheme in ["HTTPS", "HTTP"] {
-            if entries.get(format!("{scheme}Enable").as_str()) == Some(&"1") {
-                let host = entries.get(format!("{scheme}Proxy").as_str())?;
-                let port = entries.get(format!("{scheme}Port").as_str())?;
+            if entries.get(format!("{scheme}Enable").as_str()) == Some(&"1")
+                && let (Some(host), Some(port)) = (
+                    entries.get(format!("{scheme}Proxy").as_str()),
+                    entries.get(format!("{scheme}Port").as_str()),
+                )
+                && !host.is_empty()
+                && !port.is_empty()
+            {
                 return Some(format!("http://{host}:{port}"));
             }
         }
@@ -961,8 +972,21 @@ fn install_release(tool: &str, release: Option<Value>, force: bool) -> Result<Re
         .unwrap_or("latest")
         .trim_start_matches('v');
     let asset = select_asset(tool, &release)?;
-    let archive = home_dir().join("tools/downloads").join(&asset.name);
-    download_asset(&asset, &archive, force)?;
+    let safe_tag: String = tag
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let archive = home_dir()
+        .join("tools/downloads")
+        .join(if safe_tag.is_empty() { "latest" } else { &safe_tag })
+        .join(&asset.name);
+    download_asset(&asset, &archive, force || asset.digest.is_none())?;
     let bin = tools_bin_dir();
     fs::create_dir_all(&bin)?;
     let installed = bin.join(executable_name(tool));
@@ -1027,7 +1051,7 @@ pub struct UpdateCache {
 
 /// Locate the per-user update cache without touching the manuscript or creating directories.
 pub fn update_cache_path() -> PathBuf {
-    if let Some(path) = std::env::var_os("PAPPER_UPDATE_CACHE") {
+    if let Some(path) = std::env::var_os("PAPPER_UPDATE_CACHE").filter(|p| !p.is_empty()) {
         return PathBuf::from(path);
     }
     let home = std::env::var_os("USERPROFILE")
@@ -1065,7 +1089,7 @@ pub fn update_cache_needs_refresh(cache: Option<&UpdateCache>, now: f64) -> bool
     {
         return false;
     }
-    now - cache.attempted_at >= 900.0
+    !(0.0..900.0).contains(&(now - cache.attempted_at))
 }
 
 /// Compare cached versions using PyPI's PEP 440 ordering without a network request.

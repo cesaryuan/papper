@@ -516,7 +516,11 @@ impl SettingsValues {
             SettingField::DocxHeader => json!(self.docx_header),
             SettingField::DocxPageMargins => json!(self.docx_page_margins),
             SettingField::DocxPageWidth => json!(self.docx_page_width),
-            SettingField::DocxReferenceDoc => json!(self.docx_reference_doc),
+            SettingField::DocxReferenceDoc => json!(
+                self.docx_reference_doc
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned())
+            ),
             SettingField::DocxStyle => json!(self.docx_style),
         }
     }
@@ -546,17 +550,12 @@ impl SettingsOverrides {
             .then(|| self.fields.value(field))
     }
 
-    /// Retain explicit header/footer preservation alongside historical non-null reply fields.
+    /// Retain all explicitly provided overrides, including explicit nulls that clear base values.
     pub fn to_mapping(&self) -> Map<String, Value> {
         SettingField::ALL
             .into_iter()
             .filter(|field| self.provided.contains(field))
-            .filter_map(|field| {
-                let value = self.fields.value(field);
-                (!value.is_null()
-                    || matches!(field, SettingField::DocxFooter | SettingField::DocxHeader))
-                .then(|| (field.name().into(), value))
-            })
+            .map(|field| (field.name().into(), self.fields.value(field)))
             .collect()
     }
 }

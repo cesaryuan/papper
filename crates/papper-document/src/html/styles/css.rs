@@ -137,9 +137,9 @@ pub(super) fn style_declarations(
                     declarations.push((padding, "0pt".into()));
                     continue;
                 }
-            }
-            if let Some(space) = style.paragraph_borders.spaces.get(side) {
-                declarations.push((padding, format!("{space}pt")));
+                if let Some(space) = style.paragraph_borders.spaces.get(side) {
+                    declarations.push((padding, format!("{space}pt")));
+                }
             }
         }
     }

@@ -226,7 +226,7 @@ pub fn parse_line(raw: &str, prefix: &str) -> Result<BorderLine> {
             if !(2.0..=96.0).contains(&eighths) || (eighths - eighths.round()).abs() > 1e-8 {
                 bail!("{prefix} width must be 0.25pt to 12pt in steps of 0.125pt");
             }
-            width = Some(eighths as u8);
+            width = Some(eighths.round() as u8);
         }
     }
     if raw.trim().is_empty() {

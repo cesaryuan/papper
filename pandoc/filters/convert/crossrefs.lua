@@ -262,7 +262,7 @@ function Pandoc(doc)
   end
   return doc:walk({
     Link = function(link)
-      local id = link.target:match('^#(_Ref[%w_]+)$')
+      local id = link.target:match('^#(_Ref[%w_]+)$') or link.target:match('^#fig:(_Ref[%w_]+)$')
       if id and targets[id] then
         -- Keep brackets literal so the exported Markdown uses citation syntax
         -- consistently, including references touching surrounding Chinese text.

@@ -56,7 +56,7 @@ fn line_height(node: Option<Node<'_, '_>>) -> Result<Option<String>> {
     let rule = attr(node, "lineRule")
         .unwrap_or_else(|| "auto".into())
         .to_lowercase();
-    Ok(Some(if matches!(rule.as_str(), "auto" | "atleast") {
+    Ok(Some(if rule == "auto" {
         general(number / 240.0)
     } else {
         format!("{}pt", general(number / 20.0))

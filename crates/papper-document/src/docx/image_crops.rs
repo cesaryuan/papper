@@ -72,9 +72,12 @@ pub fn prepare_image_crops(
                 .entries
                 .keys()
                 .any(|name| name.ends_with(&format!(".{extension}")))
-                && !types
-                    .elements()
-                    .any(|node| node.attr("Extension") == Some(extension))
+                && !types.elements().any(|node| {
+                    node.name.ends_with("Default")
+                        && node
+                            .attr("Extension")
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
+                })
             {
                 let prefix = types.name.strip_suffix("Types").unwrap_or("");
                 types.push(Element::with_attrs(
@@ -166,6 +169,7 @@ impl CropImporter {
             .then(|| self.package.xml(&rel_part))
             .transpose()?;
         let mut edits = Vec::new();
+        let mut seen_doc_pr = std::collections::BTreeSet::new();
         let mut rels_changed = false;
         for rectangle in document
             .descendants()
@@ -194,6 +198,9 @@ impl CropImporter {
                         .descendants()
                         .find(|node| node.has_tag_name((WP, "docPr")))
                         .context("Picture has no description properties")?;
+                    if !seen_doc_pr.insert(props.range().start) {
+                        anyhow::bail!("Multiple cropped pictures share one Word drawing container");
+                    }
                     let record = CropRecord {
                         crop,
                         title: props.attribute("title").unwrap_or("").into(),
@@ -385,7 +392,8 @@ pub(super) fn resolve_part(part: &str, target: &str) -> Result<String> {
 fn crop_pixels(bytes: &[u8], crop: [i32; 4]) -> Result<Vec<u8>> {
     let image = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()?
-        .decode()?;
+        .decode()
+        .or_else(|error| decode_tiff(bytes).map_err(|_| error))?;
     let (width, height) = (image.width(), image.height());
     let [left, top, right, bottom] = crop;
     let x = (f64::from(width) * f64::from(left) / 100_000.0).round() as i64;

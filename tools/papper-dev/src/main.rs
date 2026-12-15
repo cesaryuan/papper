@@ -657,6 +657,7 @@ fn build_wheel(args: &WheelArgs) -> Result<()> {
                 || name.contains("/native-notices/")
                 || name.ends_with("-NOTICE.txt")
                 || name.ends_with("-OFL.txt")
+                || name.ends_with("-LICENSE.txt")
                 || name.ends_with("-README.txt")
                 || name.ends_with("-APACHE-2.0.txt")
         });

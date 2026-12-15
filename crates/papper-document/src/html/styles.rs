@@ -28,7 +28,7 @@ pub(super) fn paragraph_format_css(
     let mut style = normalized_style_spec(&format.normalized);
     // The DOM pass resolves named/local borders before joining adjacent paragraphs.
     style.paragraph_borders = Default::default();
-    if let Some(value) = format.raw.get("lineSpacing") {
+    if let Some(value) = format.raw.get("lineSpacing").filter(|v| !v.is_null()) {
         // Local formatting preserves exact point spacing, rather than a unitless CSS multiple.
         style.line_height = Some(
             match parse_line_spacing(value, "paragraph format.lineSpacing")
@@ -40,7 +40,7 @@ pub(super) fn paragraph_format_css(
             },
         );
     }
-    if let Some(value) = format.raw.get("alignment") {
+    if let Some(value) = format.raw.get("alignment").filter(|v| !v.is_null()) {
         style.alignment = Some(
             parse_alignment(value, "paragraph format.alignment")
                 .expect("local formatting was validated")

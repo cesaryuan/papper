@@ -6,13 +6,22 @@ local resource = dofile(pandoc.path.join {
   pandoc.path.directory(PANDOC_SCRIPT_FILE), '../shared/filter_resources.lua',
 })
 
---- Preserve the previous ordered escaping of literal LaTeX cell text
+--- Preserve single-pass LaTeX escaping of literal cell and caption text
+local latex_escapes = {
+  ['\\'] = '\\textbackslash{}',
+  ['_'] = '\\_',
+  ['%'] = '\\%',
+  ['$'] = '\\$',
+  ['#'] = '\\#',
+  ['&'] = '\\&',
+  ['{'] = '\\{',
+  ['}'] = '\\}',
+  ['^'] = '\\textasciicircum{}',
+  ['~'] = '\\textasciitilde{}',
+}
+
 local function literal(text)
-  for _, pair in ipairs({{'\\', '\\textbackslash{}'}, {'_', '\\_'}, {'%%', '\\%'},
-    {'%$', '\\$'}, {'#', '\\#'}, {'&', '\\&'}, {'{', '\\{'}, {'}', '\\}'}}) do
-    text = text:gsub(pair[1], function() return pair[2] end)
-  end
-  return text
+  return (text:gsub('[\\_%$#&{}^~%%]', latex_escapes))
 end
 
 --- Retain formulas, emphasis, code and images in deterministic table cells
@@ -25,13 +34,13 @@ local function inlines_text(inlines)
     elseif kind == 'Quoted' then text = '"' .. inlines_text(inline.content) .. '"'
     elseif kind == 'Strong' then text = '\\textbf{' .. inlines_text(inline.content) .. '}'
     elseif kind == 'Emph' then text = '\\textit{' .. inlines_text(inline.content) .. '}'
-    elseif kind == 'Code' then text = '\\texttt{' .. inline.text .. '}'
+    elseif kind == 'Code' then text = '\\texttt{' .. literal(inline.text) .. '}'
     elseif kind == 'Math' then
       local delimiter = inline.mathtype == 'InlineMath' and '$' or '$$'
       text = delimiter .. inline.text .. delimiter
     elseif kind == 'Image' then text = '\\includegraphics[width=0.95\\linewidth]{' .. inline.src .. '}'
     elseif kind == 'RawInline' then text = inline.format == 'latex' and inline.text or ''
-    else text = pandoc.utils.stringify(inline) end
+    else text = literal(pandoc.utils.stringify(inline)) end
     parts[#parts + 1] = text
   end
   return table.concat(parts)
@@ -55,14 +64,24 @@ local function row_cells(row)
   return cells
 end
 
---- Strip crossref's historical four-inline generated caption prefix
+--- Strip crossref's numbered caption prefix only when an actual number follows
 local function strip_caption(caption)
   local text = pandoc.utils.stringify(caption.long)
-  if text:sub(1, 7) == 'Figure ' or text:sub(1, 6) == 'Table ' then
+  if text:match('^Figure[%s\194\160]+%d+') or text:match('^Table[%s\194\160]+%d+') then
     local first = caption.long[1]
     if first and first.content then
       local inlines = first.content
-      for _ = 1, math.min(4, #inlines) do inlines:remove(1) end
+      local prefix_end = 0
+      local acc = ''
+      for i = 1, math.min(5, #inlines) do
+        acc = acc .. pandoc.utils.stringify({inlines[i]})
+        if acc:match('^Figure[%s\194\160]+%d+[%d%.%-]*[%.:]?%s*$')
+          or acc:match('^Table[%s\194\160]+%d+[%d%.%-]*[%.:]?%s*$') then
+          prefix_end = i
+        end
+      end
+      for _ = 1, prefix_end do inlines:remove(1) end
+      while #inlines > 0 and inlines[1].tag == 'Space' do inlines:remove(1) end
       first.content = inlines
       caption.long[1] = first
     end
@@ -101,7 +120,7 @@ function Table(element)
     environment = element.attributes.twocol == 'false' and 'table' or 'table*'
   end
   local lines = {'\\begin{' .. environment .. '}[htbp]', '\\centering',
-    '\\caption{' .. pandoc.utils.stringify(element.caption.long) .. '}',
+    '\\caption{' .. literal(pandoc.utils.stringify(element.caption.long)) .. '}',
     '\\label{' .. element.identifier .. '}', '\\begin{tabular}{' .. table.concat(alignments, ' ') .. '}',
     '\\toprule'}
   if #headers > 0 then

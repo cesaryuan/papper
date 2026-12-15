@@ -62,17 +62,36 @@ pub fn runtime_root() -> Result<Option<PathBuf>> {
         ready(temporary.path()),
         "Embedded archive omitted required authored resources"
     );
-    // Concurrent first launches may race. Accept only another fully installed
-    // copy of this exact content identity, never a partially extracted directory.
-    match std::fs::rename(temporary.path(), &root) {
-        Ok(()) => {
-            let _ = temporary.keep();
+    // Concurrent first launches or Windows AV scanners may transiently lock freshly
+    // extracted executables. Retry briefly and recover from incomplete targets.
+    let mut last_error = None;
+    for attempt in 0..8 {
+        match std::fs::rename(temporary.path(), &root) {
+            Ok(()) => {
+                let _ = temporary.keep();
+                last_error = None;
+                break;
+            }
+            Err(_) if ready(&root) => {
+                last_error = None;
+                break;
+            }
+            Err(error) => {
+                let transient = cfg!(windows)
+                    && matches!(error.raw_os_error(), Some(5 | 32 | 33 | 183));
+                last_error = Some(error);
+                if attempt == 4 && root.exists() && !ready(&root) {
+                    let _ = std::fs::remove_dir_all(&root);
+                } else if !transient {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25 * (attempt + 1)));
+            }
         }
-        Err(_) if ready(&root) => (),
-        Err(error) => {
-            return Err(error)
-                .context("Could not install embedded runtime; preserving existing files");
-        }
+    }
+    if let Some(error) = last_error {
+        return Err(error)
+            .context("Could not install embedded runtime; preserving existing files");
     }
     Ok(Some(root))
 }

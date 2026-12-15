@@ -48,13 +48,12 @@ DOCX visual tests are also opt-in. The default pair requires Windows, Microsoft
 Word, the locked Python dependencies, and this pinned external DOCXIDE build:
 
 ```powershell
-cargo install --git https://github.com/sverrejb/docxide-pdf.git --rev 3936b809c2cdbf50b81cf283a02b79ff7ce784d5 --locked --root tests/visual/.tools/docxide --force docxide-pdf
+cargo install --version '=0.23.0' --locked --root tests/visual/.tools/docxide --force docxide-pdf
 uv run --no-sync pytest tests/test_docx_visual.py --visual
 ```
 
-The visual CLI is pinned to upstream commit
-`3936b809c2cdbf50b81cf283a02b79ff7ce784d5` (package version 0.21.3) for these
-baselines. The embedded preview library follows a separate pin.
+The visual CLI and embedded preview library both use the crates.io release
+`docxide-pdf` 0.23.0.
 The tool installation is ignored by Git and is not a Papper runtime dependency.
 `PAPPER_DOCXIDE_RENDERER` can point at another Cargo-installed executable; retain
 its `.crates2.json` in the installation root. `PAPPER_DOCXIDE_TIMEOUT` controls the
@@ -111,7 +110,9 @@ until both page count and directory results stabilize. Two independent exports
 must still match exactly. The case protects directory titles, panel indentation,
 page breaks, page-number restarts, section header/footer alignment, inheritance,
 and clearing. Its `pages.json` records the field-update mode; other cases retain
-their existing export behavior without explicit field updates.
+their existing export behavior without explicit field updates. For both renderers
+the case also follows the PDF destinations of the six table-cell panel entries
+and checks that each one points to the page containing its caption.
 
 The existing `docx_footer` case also covers section-specific normal/even/first
 Markdown stories, a common footer under alternating headers, inherited and

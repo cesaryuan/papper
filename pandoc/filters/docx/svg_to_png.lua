@@ -79,7 +79,11 @@ function Image(element)
   local override = resource.positive(attribute(element, scale_keys))
   local width = explicit_width or auto_width(element.attributes.width)
   local has_override = override ~= nil and width == nil
-  if override and width then resource.warn('Ignoring to-png-scale because docxSvgToPngWidth is set') end
+  if override and explicit_width then
+    resource.warn('Ignoring to-png-scale because docxSvgToPngWidth is set')
+  elseif override and width then
+    resource.warn('Ignoring to-png-scale because image width attribute is set')
+  end
   local scale = has_override and override or default_scale
   for _, names in ipairs({request_keys, scale_keys}) do
     for _, name in ipairs(names) do element.attributes[name] = nil end
@@ -92,7 +96,9 @@ function Image(element)
     return element
   end
   local target = resource.cache_path(source, output, roots, 'png')
-  if has_override and scale ~= default_scale then
+  if width then
+    target = target:gsub('%.png$', '.w-' .. tostring(width) .. '.png')
+  elseif has_override and scale ~= default_scale then
     local label = string.format('%.6g', scale):gsub('%.', 'p'):gsub('%-', 'm'):gsub('%+', '')
     target = target:gsub('%.png$', '.scale-' .. label .. '.png')
   end

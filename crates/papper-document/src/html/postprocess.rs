@@ -97,25 +97,41 @@ fn is_raw(name: &str) -> bool {
     matches!(name, "script" | "style")
 }
 
-/// Find a tag's closing angle bracket while tolerating angle brackets in quotes.
-fn tag_end(text: &str, start: usize) -> usize {
+/// Find a tag's closing angle bracket while tolerating angle brackets in quoted attributes.
+fn tag_end(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
     let mut quote = None;
-    for (offset, byte) in text.as_bytes()[start..].iter().enumerate() {
+    let mut expect_value = false;
+    for (offset, &byte) in bytes[start..].iter().enumerate() {
         if let Some(active) = quote {
-            if *byte == active {
+            if byte == active {
                 quote = None;
             }
-        } else if matches!(*byte, b'\'' | b'"') {
-            quote = Some(*byte);
-        } else if *byte == b'>' {
-            return start + offset;
+        } else if expect_value {
+            if matches!(byte, b'\'' | b'"') {
+                quote = Some(byte);
+                expect_value = false;
+            } else if byte == b'>' {
+                return Some(start + offset);
+            } else if !byte.is_ascii_whitespace() {
+                expect_value = false;
+            }
+        } else if byte == b'=' {
+            expect_value = true;
+        } else if byte == b'>' {
+            return Some(start + offset);
         }
     }
-    text.len().saturating_sub(1)
+    None
 }
 
-/// Parse ordered, quoted or unquoted HTML attributes and normalize line endings.
-fn parse_open_tag(tag: &str) -> (String, Vec<(String, String)>) {
+/// Parse ordered, quoted or unquoted HTML attributes and detect self-closing tags.
+fn parse_open_tag(tag: &str) -> (String, Vec<(String, String)>, bool) {
+    let trimmed = tag.trim_end_matches(|ch: char| ch.is_ascii_whitespace());
+    let (tag, self_closing) = match trimmed.strip_suffix('/') {
+        Some(stripped) => (stripped, true),
+        None => (tag, false),
+    };
     let bytes = tag.as_bytes();
     let mut position = 0;
     while position < bytes.len()
@@ -176,18 +192,42 @@ fn parse_open_tag(tag: &str) -> (String, Vec<(String, String)>) {
             attributes.push((key, value));
         }
     }
-    (name, attributes)
+    (name, attributes, self_closing)
+}
+
+/// Find the byte offset of a real closing tag for a raw-text element (`<script>` / `<style>`).
+fn find_raw_end_tag(remaining: &str, parent: &str) -> Option<usize> {
+    let marker = format!("</{parent}");
+    let lower = remaining.to_ascii_lowercase();
+    let mut search = 0;
+    while let Some(rel) = lower[search..].find(&marker) {
+        let pos = search + rel;
+        let after = pos + marker.len();
+        if lower
+            .as_bytes()
+            .get(after)
+            .is_some_and(|b| matches!(*b, b'>' | b'/') || b.is_ascii_whitespace())
+        {
+            return Some(pos);
+        }
+        search = after;
+    }
+    None
 }
 
 /// Parse children until their closing tag while keeping all Pandoc whitespace.
-fn parse_children(text: &str, position: &mut usize, parent: &str) -> Vec<HtmlNode> {
+fn parse_children(
+    text: &str,
+    position: &mut usize,
+    parent: &str,
+    ancestors: &[&str],
+    foreign: bool,
+) -> Vec<HtmlNode> {
     let mut children = Vec::new();
     while *position < text.len() {
         let remaining = &text[*position..];
         if is_raw(parent) {
-            let marker = format!("</{parent}");
-            let lower = remaining.to_ascii_lowercase();
-            let count = lower.find(&marker).unwrap_or(remaining.len());
+            let count = find_raw_end_tag(remaining, parent).unwrap_or(remaining.len());
             if count > 0 {
                 children.push(HtmlNode::Text(remaining[..count].to_owned()));
                 *position += count;
@@ -205,27 +245,39 @@ fn parse_children(text: &str, position: &mut usize, parent: &str) -> Vec<HtmlNod
             children.push(HtmlNode::Comment(remaining[..count].to_owned()));
             *position += count;
         } else if remaining.starts_with("</") {
-            let end = tag_end(text, *position + 2);
+            let Some(end) = tag_end(text, *position + 2) else {
+                *position = text.len();
+                break;
+            };
             let name = text[*position + 2..end].trim().to_lowercase();
             if name == parent {
                 *position = end + 1;
                 break;
             }
-            // Optional HTML end tags terminate an open cell, row, or paragraph.
-            if !parent.is_empty() {
+            // Only unwind when the closing tag actually matches an open ancestor;
+            // stray/void closing tags (e.g. `</br>`) must not truncate the document.
+            if !parent.is_empty() && ancestors.contains(&name.as_str()) {
                 break;
             }
             *position = end + 1;
         } else if remaining.starts_with("<!") || remaining.starts_with("<?") {
-            *position = tag_end(text, *position + 2) + 1;
+            *position = tag_end(text, *position + 2)
+                .map(|end| end + 1)
+                .unwrap_or(text.len());
         } else if remaining.starts_with('<')
             && remaining
                 .as_bytes()
                 .get(1)
                 .is_some_and(u8::is_ascii_alphabetic)
         {
-            let end = tag_end(text, *position + 1);
-            let (name, attributes) = parse_open_tag(&text[*position + 1..end]);
+            let Some(end) = tag_end(text, *position + 1) else {
+                children.push(HtmlNode::Text(
+                    html_escape::decode_html_entities(remaining).into_owned(),
+                ));
+                *position = text.len();
+                break;
+            };
+            let (name, attributes, self_closing) = parse_open_tag(&text[*position + 1..end]);
             if matches!(parent, "p" | "li" | "tr" | "td" | "th")
                 && (name == parent
                     || (matches!(parent, "td" | "th") && matches!(name.as_str(), "td" | "th")))
@@ -233,10 +285,15 @@ fn parse_children(text: &str, position: &mut usize, parent: &str) -> Vec<HtmlNod
                 break;
             }
             *position = end + 1;
-            let nested = if is_void(&name) {
+            let child_foreign = foreign || matches!(name.as_str(), "svg" | "math");
+            let nested = if is_void(&name) || (self_closing && child_foreign) {
                 Vec::new()
             } else {
-                parse_children(text, position, &name)
+                let mut next_ancestors = ancestors.to_vec();
+                if !parent.is_empty() {
+                    next_ancestors.push(parent);
+                }
+                parse_children(text, position, &name, &next_ancestors, child_foreign)
             };
             children.push(HtmlNode::Element {
                 name,
@@ -265,7 +322,7 @@ fn parse_document(text: &str) -> Result<HtmlNode> {
         bail!("Cannot post-process an empty HTML document")
     }
     let mut position = 0;
-    let mut children = parse_children(text, &mut position, "");
+    let mut children = parse_children(text, &mut position, "", &[], false);
     if let Some(index) = children
         .iter()
         .position(|node| matches!(node, HtmlNode::Element {name, ..} if name == "html"))
@@ -730,7 +787,7 @@ fn apply_custom_styles(
             for include in includes.iter().filter_map(Value::as_str) {
                 let mut position = 0;
                 styles.extend(
-                    parse_children(include, &mut position, "")
+                    parse_children(include, &mut position, "", &[], false)
                         .into_iter()
                         .filter(|node| node.attribute("id") == Some("pmt-reference-styles")),
                 );

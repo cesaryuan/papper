@@ -34,6 +34,11 @@ fn forward() -> std::io::Result<u8> {
     }
     #[cfg(not(unix))]
     {
-        Ok(command.status()?.code().unwrap_or(1).clamp(0, 255) as u8)
+        let code = command.status()?.code().unwrap_or(1);
+        Ok(match code {
+            0 => 0,
+            1..=255 => code as u8,
+            _ => 1,
+        })
     }
 }

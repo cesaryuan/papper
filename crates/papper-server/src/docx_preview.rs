@@ -46,13 +46,14 @@ pub fn run(token: &str, mut build: impl FnMut(Value) -> Result<(Vec<u8>, Value)>
             &json!({
                 "type":"ready", "protocol":"papper-docx-preview-v1",
                 "url":format!("http://{address}"), "pid":std::process::id(),
-                "renderer":"docxide-pdf/0.21.4"
+                "renderer":"docxide-pdf/0.23.0"
             }),
         )?;
         writeln!(output)?;
         output.flush()?;
     }
     eprintln!("[DOCX preview] Embedded PDF service ready at {address}");
+    let render_options = preview_render_options();
     while !stopped.load(Ordering::Acquire) {
         let Some(mut request) = server.recv_timeout(Duration::from_millis(250))? else {
             continue;
@@ -89,9 +90,9 @@ pub fn run(token: &str, mut build: impl FnMut(Value) -> Result<(Vec<u8>, Value)>
             let started = Instant::now();
             // Docxide receives bytes directly; its CLI's output-renaming behavior
             // and external executable installation are absent from this path.
-            let pdf =
-                std::panic::catch_unwind(|| docxide_pdf::convert_docx_bytes_to_pdf_bytes(&docx))
-                    .map_err(|_| anyhow::anyhow!("Embedded PDF renderer panicked"))??;
+            let pdf = std::panic::catch_unwind(|| docxide_pdf::convert(&docx, &render_options))
+                .map_err(|_| anyhow::anyhow!("Embedded PDF renderer panicked"))??
+                .pdf;
             anyhow::ensure!(
                 pdf.starts_with(b"%PDF-"),
                 "Renderer returned an invalid PDF"
@@ -130,6 +131,36 @@ pub fn run(token: &str, mut build: impl FnMut(Value) -> Result<(Vec<u8>, Value)>
     }
     eprintln!("[DOCX preview] Service stopped");
     Ok(())
+}
+
+/// Preserve the editor process's Docxide overrides now that the library takes explicit options.
+fn preview_render_options() -> docxide_pdf::ConvertOptions {
+    let flag = |name| {
+        std::env::var(name).is_ok_and(|value| {
+            !matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "" | "0" | "false"
+            )
+        })
+    };
+    let revisions = if std::env::var("DOCXIDE_REVISIONS")
+        .is_ok_and(|value| value.trim().eq_ignore_ascii_case("markup"))
+    {
+        docxide_pdf::RevisionView::Markup
+    } else {
+        docxide_pdf::RevisionView::Final
+    };
+    let fonts = std::env::var("DOCXIDE_FONTS").unwrap_or_default();
+    let font_dirs = fonts
+        .split(if cfg!(windows) { ';' } else { ':' })
+        .map(str::trim)
+        .filter(|dir| !dir.is_empty());
+    docxide_pdf::ConvertOptions::new()
+        .revisions(revisions)
+        .resample_pictures(!flag("DOCXIDE_NO_RESAMPLE"))
+        .font_dirs(font_dirs)
+        .font_cache(!flag("DOCXIDE_NO_FONT_CACHE"))
+        .debug_wrap(flag("DOCXIDE_DEBUG_WRAP"))
 }
 
 /// Construct only internal response headers with known ASCII field names.

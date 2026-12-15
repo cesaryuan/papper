@@ -50,18 +50,14 @@ function Table(table)
     return nil
   end
 
-  local all_rows = {}
-  for _, row in ipairs(section_rows(table.head)) do
-    all_rows[#all_rows + 1] = row
-  end
+  local sections = { section_rows(table.head) }
   for _, body in ipairs(table.bodies or {}) do
-    for _, row in ipairs(section_rows(body)) do
-      all_rows[#all_rows + 1] = row
+    if body.head and #body.head > 0 then
+      sections[#sections + 1] = body.head
     end
+    sections[#sections + 1] = section_rows(body)
   end
-  for _, row in ipairs(section_rows(table.foot)) do
-    all_rows[#all_rows + 1] = row
-  end
+  sections[#sections + 1] = section_rows(table.foot)
 
   local normalized_rows_value = tostring(rows_value or ""):match("^%s*(.-)%s*$")
   local normalized_columns_value = tostring(columns_value or ""):match("^%s*(.-)%s*$")
@@ -70,11 +66,39 @@ function Table(table)
   local all_rows_selected = normalized_rows_value == "*"
   local all_columns_selected = normalized_columns_value == "*"
 
-  for row_index, row in ipairs(all_rows) do
-    for column_index, cell in ipairs(row.cells or {}) do
-      if all_rows_selected or all_columns_selected
-        or (rows and rows[row_index]) or (columns and columns[column_index]) then
-        mark_cell(cell)
+  local global_row = 0
+  for _, section in ipairs(sections) do
+    local occupied = {}
+    for local_row, row in ipairs(section) do
+      global_row = global_row + 1
+      occupied[local_row] = occupied[local_row] or {}
+      local col = 1
+      for _, cell in ipairs(row.cells or {}) do
+        while occupied[local_row][col] do
+          col = col + 1
+        end
+        local cspan = cell.col_span or 1
+        local rspan = cell.row_span or 1
+        for r = local_row, local_row + rspan - 1 do
+          occupied[r] = occupied[r] or {}
+          for c = col, col + cspan - 1 do
+            occupied[r][c] = true
+          end
+        end
+        local col_hit = false
+        if columns then
+          for c = col, col + cspan - 1 do
+            if columns[c] then
+              col_hit = true
+              break
+            end
+          end
+        end
+        if all_rows_selected or all_columns_selected
+          or (rows and rows[global_row]) or col_hit then
+          mark_cell(cell)
+        end
+        col = col + cspan
       end
     end
   end

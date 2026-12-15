@@ -115,6 +115,27 @@ def docx_visual_input(
     return output
 
 
+def assert_panel_directory_targets(rendered: pymupdf.Document) -> None:
+    """Check that each panel directory link opens the physical page containing its caption."""
+    for caption in ("(a) 中文子图", "(b) English panel"):
+        caption_pages = set()
+        directory_rows = []
+        for page in rendered:
+            lines = page.get_text().splitlines()
+            if any(line.strip() == caption for line in lines):
+                caption_pages.add(page.number)
+            # Word links the full entry, while DOCXIDE can link just the page number.
+            # Both hit areas should follow the caption row to its final layout page (#166).
+            links = page.get_links()
+            for hit in page.search_for(f"{caption} ..."):
+                row_y = (hit.y0 + hit.y1) / 2
+                directory_rows.append({
+                    link.get("page") for link in links if link["from"].y0 <= row_y <= link["from"].y1
+                })
+        assert len(caption_pages) == 1, (caption, caption_pages)
+        assert directory_rows == [caption_pages] * 3, (caption, directory_rows, caption_pages)
+
+
 @pytest.mark.visual
 @pytest.mark.parametrize("case_name", [*CASES, "reply"], scope="module")
 def test_docx_render_matches_visual_snapshot(
@@ -125,6 +146,10 @@ def test_docx_render_matches_visual_snapshot(
     update_fields = case_name in {"docx_directives", "word_fields"}
     baseline = CASE_ROOT / case_name / "snapshots-visual" / VISUAL_PLATFORM / f"docx-{docx_visual_session.backend}"
     docx_visual_session.check(output, baseline, update_fields=update_fields)
+    if case_name == "docx_directives":
+        pdf = output.parent / f"{docx_visual_session.backend}-render/export-2/rendered.pdf"
+        with pymupdf.open(pdf) as rendered:
+            assert_panel_directory_targets(rendered)
     # Word-specific semantics remain authoritative while DOCXIDE has the field and
     # layout limitations recorded in upstream issue #142. Its own pixels still gate changes.
     if docx_visual_session.backend != "word":

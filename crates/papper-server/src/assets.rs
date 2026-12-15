@@ -59,6 +59,73 @@ fn is_remote(raw: &str) -> bool {
     raw.starts_with("http://") || raw.starts_with("https://")
 }
 
+/// Verify a single-component filename cannot traverse directories or name a Windows device.
+fn is_safe_filename(name: &str) -> bool {
+    if name.is_empty()
+        || matches!(name, "." | "..")
+        || name.contains(['/', '\\', ':', '\0'])
+        || name.ends_with(['.', ' '])
+    {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or(name);
+    if matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    ) {
+        return false;
+    }
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(std::path::Component::Normal(_))) && components.next().is_none()
+}
+
+/// Extract a single safe cache filename from an untrusted URL or href.
+fn safe_asset_filename(url: &str, fallback: &str) -> String {
+    let without_fragment = url.split('#').next().unwrap_or(url);
+    let without_query = without_fragment.split('?').next().unwrap_or(without_fragment);
+    let raw = without_query
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("");
+    let cleaned: String = raw
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches(['.', ' ']);
+    if is_safe_filename(trimmed) {
+        trimmed.to_string()
+    } else {
+        fallback.to_string()
+    }
+}
+
 /// Interpret embedding flags conservatively without treating explicit false as enabled.
 fn embedding_enabled(value: Option<&Value>) -> bool {
     match value {
@@ -410,9 +477,9 @@ impl AssetCache {
                                 && n.attribute("rel") == Some("independent-parent")
                         }) {
                             if let Some(parent) = node.attribute("href") {
-                                let basename = parent.rsplit('/').next().unwrap_or("parent");
+                                let basename = safe_asset_filename(parent, "parent");
                                 let basename = if basename.contains('.') {
-                                    basename.to_string()
+                                    basename
                                 } else {
                                     format!("{basename}.csl")
                                 };
@@ -545,15 +612,15 @@ impl AssetCache {
         let expected = [
             (
                 "normalize_chinese_numbering",
-                "697de889b9c7edb135d42432b68d7c0a5b00169082b1b2111b6aabffb6e0c5c6",
+                "cb8adff2ddefba11d6c1dbe7363c3706f4c71d55c3f5ab36c10f2a1fd0a1b455",
             ),
             (
                 "merge_table_cells",
-                "98265b652438b1f452c20e8f35eeba5bf526bed38aabd48192863dc433c08311",
+                "12d615b3523d484aaf6c79982d4036a6c18be42f167b0421acf7abd710699cc3",
             ),
             (
                 "paragraph_custom_styles",
-                "cd84cbd11d7663285b06e7698de320306cf8d2145c37f06b8dbefe1fa5be10c0",
+                "2519a74a8c08039a4ec0b0e321c83660c54e70fab40aa76cb0b914732b4141c7",
             ),
             (
                 "subfigure_layout_styles",
@@ -561,19 +628,25 @@ impl AssetCache {
             ),
             (
                 "revision_table_styles",
-                "c7e95fe19e55d488ab3dd7e9e977edb9f276f61a7a7d74c47b4dc7c81fd9c53b",
+                "d5779175626007f84464546a84a6df12f4287872e243eac08ee871d170922207",
             ),
         ];
         let mut scripts = Vec::new();
         for (name, expected_hash) in expected {
             let Some(path) = self.paths.iter().find(|path| {
-                path.file_stem().and_then(|s| s.to_str()) == Some(name)
+                path.is_file()
+                    && path.file_stem().and_then(|s| s.to_str()) == Some(name)
                     && path.extension().and_then(|s| s.to_str()) == Some("lua")
             }) else {
                 return Ok(None);
             };
-            let bytes = std::fs::read(path)?;
-            let normalized = String::from_utf8(bytes)?.replace("\r\n", "\n");
+            let Ok(bytes) = std::fs::read(path) else {
+                return Ok(None);
+            };
+            let Ok(text) = String::from_utf8(bytes) else {
+                return Ok(None);
+            };
+            let normalized = text.replace("\r\n", "\n");
             if digest(normalized.as_bytes()) != expected_hash {
                 return Ok(None);
             }
@@ -661,26 +734,16 @@ impl RemoteAssets {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_else(|| json!({}));
-        let name = url
-            .split('?')
-            .next()
-            .unwrap_or(url)
-            .rsplit('/')
-            .next()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("citation-asset");
+        let name = safe_asset_filename(url, "citation-asset");
         let filename = if record.get("url").and_then(Value::as_str) == Some(url) {
             record
                 .get("filename")
                 .and_then(Value::as_str)
-                .filter(|name| {
-                    Path::new(name).file_name().and_then(|s| s.to_str()) == Some(*name)
-                        && !name.is_empty()
-                })
-                .unwrap_or(name)
+                .filter(|name| is_safe_filename(name))
+                .unwrap_or(&name)
                 .to_string()
         } else {
-            name.to_string()
+            name
         };
         let kind = kind.trim_start_matches('-');
         let filename = if matches!(kind, "csl" | "citation-style")

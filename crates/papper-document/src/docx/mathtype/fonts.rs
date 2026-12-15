@@ -65,6 +65,13 @@ pub(super) fn resolve_sizes(document: &Element, styles_root: &Element, bindings:
         .elements()
         .filter_map(|style| style.attr("w:styleId").map(|id| (id, style)))
         .collect();
+    let default_paragraph_style = styles_root.elements().find_map(|style| {
+        (style.name == "w:style"
+            && style.attr("w:type") == Some("paragraph")
+            && matches!(style.attr("w:default"), Some("1" | "true" | "on")))
+        .then(|| style.attr("w:styleId"))
+        .flatten()
+    });
     let default = size(
         styles_root
             .child("w:docDefaults")
@@ -106,6 +113,7 @@ pub(super) fn resolve_sizes(document: &Element, styles_root: &Element, bindings:
                 properties
                     .and_then(|element| element.child("w:pStyle"))
                     .and_then(|element| element.attr("w:val"))
+                    .or(default_paragraph_style)
                     .and_then(|id| style_size(id, &styles, &mut BTreeSet::new()))
             });
         }

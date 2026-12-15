@@ -13,6 +13,7 @@ pub enum Stamp {
 
 /// Read a conservative change signature; unsupported/error states disable reuse.
 pub fn stamp(path: &Path) -> Option<Stamp> {
+    #[cfg_attr(windows, allow(unused_variables))]
     let metadata = match std::fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => metadata,
         Ok(_) => return None,
@@ -69,11 +70,12 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
                 std::mem::size_of::<FILE_ID_INFO>() as u32,
             )
         };
-        if basic_ok == 0 || identity_ok == 0 {
+        if basic_ok == 0 || identity_ok == 0 || basic.ChangeTime <= 0 {
             return None;
         }
+        let len = file.metadata().ok()?.len();
         let mut bytes = [
-            metadata.len(),
+            len,
             basic.CreationTime as u64,
             basic.LastWriteTime as u64,
             basic.ChangeTime as u64,
@@ -145,7 +147,7 @@ impl FileCache {
 
     /// Keep small digest entries independent of the byte cache's memory budget.
     fn remember_digest(&mut self, path: &Path, before: Option<Stamp>, digest: &str) {
-        if let Some(before) = before
+        if let Some(before @ Stamp::File(_)) = before
             && stamp(path).as_ref() == Some(&before)
         {
             if self.digests.len() >= 2048 {
@@ -176,7 +178,7 @@ impl FileCache {
         // Large figures need only a digest during graph validation. Retaining
         // their bytes exhausted the budget and repeatedly evicted the whole
         // graph for real manuscripts with >32 MiB of image dependencies.
-        if let Some(before) = before
+        if let Some(before @ Stamp::File(_)) = before
             && stamp(path).as_ref() == Some(&before)
             && bytes.len() <= 1024 * 1024
         {

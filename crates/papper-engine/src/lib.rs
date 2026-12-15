@@ -500,7 +500,8 @@ fn read_responses(
 ) {
     loop {
         let mut response = String::new();
-        let result = match reader.read_line(&mut response) {
+        let mut limited = (&mut reader).take(1024 * 1024 + 1);
+        let result = match limited.read_line(&mut response) {
             Ok(0) => Err("worker stdout closed without a response".into()),
             Ok(_) if response.len() > 1024 * 1024 => {
                 Err("worker response exceeds the protocol limit".into())
@@ -520,18 +521,26 @@ fn configure_environment(
     command: &mut Command,
     overrides: &BTreeMap<String, Option<String>>,
 ) -> Result<()> {
+    let is_path_key = |key: &str| {
+        if cfg!(windows) {
+            key.eq_ignore_ascii_case("PATH")
+        } else {
+            key == "PATH"
+        }
+    };
     let managed = tools_bin_dir()?;
     let mut paths = vec![managed.clone()];
-    let inherited = overrides
-        .get("PATH")
-        .cloned()
-        .unwrap_or_else(|| env::var("PATH").ok());
+    let inherited: Option<OsString> = overrides
+        .iter()
+        .find(|(key, _)| is_path_key(key))
+        .map(|(_, value)| value.as_deref().map(OsString::from))
+        .unwrap_or_else(|| env::var_os("PATH"));
     if let Some(path) = inherited {
-        paths.extend(env::split_paths(OsStr::new(&path)).filter(|path| path != &managed));
+        paths.extend(env::split_paths(&path).filter(|path| path != &managed));
     }
     command.env("PATH", env::join_paths(paths)?);
     for (key, value) in overrides {
-        if key == "PATH" {
+        if is_path_key(key) {
             continue;
         }
         if let Some(value) = value {

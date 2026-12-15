@@ -106,6 +106,7 @@ fn build(mut args: BuildArgs) -> Result<()> {
     let project = canonical_project(&std::env::current_dir()?)?;
     let source_arg = args.manuscript.as_deref().or(args.markdown.as_deref());
     let default_source = std::env::var_os("PMT_MANUSCRIPT_FILE")
+        .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("manuscript.md"));
     let source = absolute(source_arg.unwrap_or(&default_source), &project);
@@ -113,7 +114,9 @@ fn build(mut args: BuildArgs) -> Result<()> {
     // manuscript. Explicit input paths still fail when missing or not files.
     let export_without_source = args.export_reference_doc.is_some()
         && source_arg.is_none()
-        && std::env::var_os("PMT_MANUSCRIPT_FILE").is_none()
+        && std::env::var_os("PMT_MANUSCRIPT_FILE")
+            .filter(|value| !value.is_empty())
+            .is_none()
         && !source.exists();
     anyhow::ensure!(
         source.is_file() || export_without_source,
@@ -132,7 +135,10 @@ fn build(mut args: BuildArgs) -> Result<()> {
             .to_string_lossy()
             .to_string()
     } else {
-        std::env::var("PMT_PROJECT_NAME").unwrap_or_else(|_| "manuscript".into())
+        std::env::var("PMT_PROJECT_NAME")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "manuscript".into())
     };
     let (directory, extension) = match args.target {
         BuildTarget::Html => ("html", "html"),
@@ -152,7 +158,9 @@ fn build(mut args: BuildArgs) -> Result<()> {
     // Preserve runtime settings that the old CLI left configurable through PMT_.
     // Explicit CLI settings still win, and metadata fields never inherit env vars.
     if args.style_file.is_none() {
-        args.style_file = std::env::var_os("PMT_STYLE_FILE").map(PathBuf::from);
+        args.style_file = std::env::var_os("PMT_STYLE_FILE")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
     }
     if let Some(style) = &args.style_file {
         let selected = absolute(style, &project);
@@ -168,7 +176,9 @@ fn build(mut args: BuildArgs) -> Result<()> {
         );
     }
     if args.target == BuildTarget::Docx && args.reference_doc.is_none() {
-        args.reference_doc = std::env::var_os("PMT_REFERENCE_DOC").map(PathBuf::from);
+        args.reference_doc = std::env::var_os("PMT_REFERENCE_DOC")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
     }
     if let Some(reference) = &args.reference_doc {
         let selected = absolute(reference, &project);
@@ -191,20 +201,21 @@ fn build(mut args: BuildArgs) -> Result<()> {
     }
     println!("[{}] Building {}...", directory.to_uppercase(), directory);
     if args.target == BuildTarget::Html {
+        let style_file = args.style_file.map(|style| absolute(&style, &project));
         let request = HtmlBuildRequest {
             project,
             source,
             output: output.clone(),
-            style_file: args
-                .style_file
-                .map(|style| absolute(&style, &std::env::current_dir().unwrap_or_default())),
+            style_file,
             resource_path: args.resource_path,
             manuscript_line_source: args.manuscript_line_source,
             resources,
         };
-        let command = args
-            .server_command
-            .or_else(|| std::env::var("PMT_PANDOC_SERVER_COMMAND").ok());
+        let command = args.server_command.or_else(|| {
+            std::env::var("PMT_PANDOC_SERVER_COMMAND")
+                .ok()
+                .filter(|value| !value.is_empty())
+        });
         build_html(
             &request,
             args.start_server,
@@ -318,7 +329,15 @@ pub(crate) fn build_other_with_worker(
         );
         let reference = crate::docx_pipeline::resolved_destination(&reference)?;
         if let Some(export) = &args.export_reference_doc {
-            let export = crate::docx_pipeline::resolved_destination(&absolute(export, project))?;
+            let export_path = absolute(export, project);
+            anyhow::ensure!(
+                export_path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("docx")),
+                "--export-reference-doc requires a .docx output path: {}",
+                export.display()
+            );
+            let export = crate::docx_pipeline::resolved_destination(&export_path)?;
             for protected in [source, output, &reference] {
                 anyhow::ensure!(
                     export != crate::docx_pipeline::resolved_destination(protected)?,
@@ -582,7 +601,9 @@ pub(crate) fn build_other_with_worker(
         PandocCli::new(discover_engine(&resources.root)?).run(&command, project, &environment)?;
     }
     if args.target == BuildTarget::Docx {
-        let debug_parent = std::env::var_os("PMT_MATHTYPE_WORK_DIR").map(PathBuf::from);
+        let debug_parent = std::env::var_os("PMT_MATHTYPE_WORK_DIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
         let project_name = if args.markdown.is_some() || args.manuscript.is_some() {
             source
                 .file_stem()
@@ -590,7 +611,10 @@ pub(crate) fn build_other_with_worker(
                 .to_string_lossy()
                 .to_string()
         } else {
-            std::env::var("PMT_PROJECT_NAME").unwrap_or_else(|_| "manuscript".into())
+            std::env::var("PMT_PROJECT_NAME")
+                .ok()
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "manuscript".into())
         };
         let postprocess = std::env::var("PMT_ENABLE_DOCX_POSTPROCESS")
             .map(|raw| !matches!(raw.to_lowercase().as_str(), "false" | "no" | "0" | "off"))
@@ -653,8 +677,7 @@ fn convert_docx(args: crate::ConvertArgs) -> Result<()> {
     let reference_export = args
         .export_reference_doc
         .as_ref()
-        .map(|path| crate::docx_pipeline::resolved_destination(&absolute(path, &project)))
-        .transpose()?;
+        .map(|path| absolute(path, &project));
     if let Some(export) = &reference_export {
         anyhow::ensure!(
             export
@@ -662,10 +685,11 @@ fn convert_docx(args: crate::ConvertArgs) -> Result<()> {
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("docx")),
             "--export-reference-doc requires a .docx output path"
         );
+        let export_key = crate::docx_pipeline::resolved_destination(export)?;
         for protected in [&source, &reference_template] {
             let protected = crate::docx_pipeline::resolved_destination(protected)?;
             anyhow::ensure!(
-                relative_reference_path(&protected, export) != ".",
+                protected != export_key,
                 "Reference export must not overwrite the source or bundled reference DOCX: {}",
                 export.display()
             );
@@ -733,12 +757,6 @@ fn convert_docx(args: crate::ConvertArgs) -> Result<()> {
         // Filters can add metadata such as subfigGrid even to English documents.
         "--standalone".into(),
     ];
-    if let Some(csl) = &restored_csl {
-        command.extend([
-            "--metadata-file".into(),
-            csl.metadata.clone().into_os_string(),
-        ]);
-    }
     let chinese_ratio = papper_document::docx::chinese_character_ratio(&source)?;
     if chinese_ratio >= 0.6 {
         command.push("--metadata=lang:zh-CN".into());
@@ -856,9 +874,36 @@ fn convert_docx(args: crate::ConvertArgs) -> Result<()> {
         .replace('\r', "\n")
         .replace("](./media/", "](media/");
     let report: serde_json::Value = serde_json::from_slice(&std::fs::read(&crossref_report)?)?;
+    if let Some(restored) = &restored_csl {
+        let mut csl_fields = String::new();
+        if let Some(csl) = &restored.csl {
+            csl_fields.push_str(&format!(
+                "csl: {}\n",
+                serde_json::to_string(&csl.file_name().unwrap().to_string_lossy())?
+            ));
+        }
+        csl_fields.push_str(&format!(
+            "zotero-style-id: {}\n",
+            serde_json::to_string(&restored.zotero_style_id)?
+        ));
+        if let Some(locale) = &restored.zotero_style_locale {
+            csl_fields.push_str(&format!(
+                "zotero-style-locale: {}\n",
+                serde_json::to_string(locale)?
+            ));
+        }
+        if markdown
+            .strip_prefix("---\n")
+            .and_then(|text| text.split_once("\n---\n"))
+            .is_some()
+        {
+            markdown.insert_str(4, &csl_fields);
+        } else {
+            markdown.insert_str(0, &format!("---\n{csl_fields}---\n\n"));
+        }
+    }
     if let Some(export) = &reference_export {
-        let destination_path = crate::docx_pipeline::resolved_destination(&destination)?;
-        let reference_path = relative_reference_path(&destination_path, export);
+        let reference_path = relative_reference_path(&destination, export);
         let setting = format!(
             "  docxReferenceDoc: {}\n",
             serde_json::to_string(&reference_path)?
@@ -1039,7 +1084,7 @@ fn initialize(args: InitArgs) -> Result<()> {
     let existing: Vec<_> = entries
         .iter()
         .map(|(_, target)| *target)
-        .filter(|name| root.join(name).exists())
+        .filter(|name| std::fs::symlink_metadata(root.join(name)).is_ok())
         .collect();
     anyhow::ensure!(
         existing.is_empty() || args.force || args.merge,
@@ -1058,18 +1103,20 @@ fn initialize(args: InitArgs) -> Result<()> {
             continue;
         }
         let destination = root.join(target_name);
-        if destination.exists() && !args.force {
-            if args.merge && target_name == ".agents" {
-                copy_tree(&source, &destination, true)?;
-            } else {
-                println!("[INFO] Kept existing: {}", destination.display());
+        if let Ok(meta) = std::fs::symlink_metadata(&destination) {
+            if !args.force {
+                if args.merge && source.is_dir() && meta.is_dir() {
+                    copy_tree(&source, &destination, true)?;
+                } else {
+                    println!("[INFO] Kept existing: {}", destination.display());
+                }
+                continue;
             }
-            continue;
-        }
-        if destination.is_dir() {
-            std::fs::remove_dir_all(&destination)?;
-        } else if destination.exists() {
-            std::fs::remove_file(&destination)?;
+            if meta.is_dir() && !meta.file_type().is_symlink() {
+                std::fs::remove_dir_all(&destination)?;
+            } else {
+                std::fs::remove_file(&destination)?;
+            }
         }
         copy_tree(&source, &destination, false)?;
     }
@@ -1107,7 +1154,7 @@ fn copy_tree(source: &Path, destination: &Path, merge: bool) -> Result<()> {
             }
             copy_tree(&entry.path(), &destination.join(name), merge)?;
         }
-    } else if !merge || !destination.exists() {
+    } else if !merge || std::fs::symlink_metadata(destination).is_err() {
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -1120,7 +1167,7 @@ fn copy_tree(source: &Path, destination: &Path, merge: bool) -> Result<()> {
 fn clean(args: CleanArgs) -> Result<()> {
     let project = canonical_project(&std::env::current_dir()?)?;
     let output = absolute(&args.output_dir, &project);
-    papper_server::stop_project_server(&project)?;
+    let legacy_cache = project.join(".pandoc-cache");
     if output.exists() {
         let resolved = PathBuf::from(display_path(&output.canonicalize()?));
         anyhow::ensure!(
@@ -1128,19 +1175,23 @@ fn clean(args: CleanArgs) -> Result<()> {
             "Refusing to clean unsafe output directory: {}",
             output.display()
         );
-        std::fs::remove_dir_all(&output).context("Could not clean generated output")?;
     }
-    let state = project_state_dir(&project)?;
-    if state.exists() {
-        std::fs::remove_dir_all(state)?;
-    }
-    let legacy_cache = project.join(".pandoc-cache");
     if legacy_cache.exists() {
         let resolved = PathBuf::from(display_path(&legacy_cache.canonicalize()?));
         anyhow::ensure!(
             resolved.starts_with(&project) && resolved != project,
             "Refusing to remove unsafe legacy cache"
         );
+    }
+    papper_server::stop_project_server(&project)?;
+    if output.exists() {
+        std::fs::remove_dir_all(&output).context("Could not clean generated output")?;
+    }
+    let state = project_state_dir(&project)?;
+    if state.exists() {
+        std::fs::remove_dir_all(state)?;
+    }
+    if legacy_cache.exists() {
         std::fs::remove_dir_all(legacy_cache)?;
     }
     println!("[OK] Clean complete (outputs, work and project caches).");

@@ -45,7 +45,7 @@ end
 
 --- Escape replacement href values without changing the surrounding SVG markup
 local function escape(text)
-  return (text:gsub('&', '&amp;'):gsub('"', '&quot;'):gsub('<', '&lt;'):gsub('>', '&gt;'))
+  return (text:gsub('&', '&amp;'):gsub('"', '&quot;'):gsub("'", '&apos;'):gsub('<', '&lt;'):gsub('>', '&gt;'))
 end
 
 --- Locate a tag boundary without treating greater-than signs inside quotes as markup
@@ -238,7 +238,11 @@ function M.normalize(source, embed)
         local replacement
         if embed then
           entry.mime_type = mime_type(child)
-          replacement = 'data:' .. entry.mime_type .. ';base64,' .. base64(child_bytes)
+          local payload = child_bytes
+          if child:lower():match('%.svgz$') then
+            payload = M.read_svg(child)
+          end
+          replacement = 'data:' .. entry.mime_type .. ';base64,' .. base64(payload)
           embeds_svg = embeds_svg or resource.is_svg(child) or false
         else
           replacement = resource.pandoc_path(pandoc.path.make_relative(child, pandoc.path.directory(source)))

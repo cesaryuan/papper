@@ -189,7 +189,7 @@ fn consume_equation_markers(element: &mut Element, pending: &mut Option<Value>) 
                         if run.name == "m:r" {
                             // Word color belongs to the math run's sibling
                             // w:rPr, not inside m:rPr where Word can ignore it.
-                            run.word("w:rPr").word("w:color").set("w:val", "FF0000");
+                            super::formatting::set_color(run.word("w:rPr"), "FF0000");
                         }
                     });
                 }
@@ -267,7 +267,7 @@ fn revision_runs(element: &mut Element) {
         .filter(|element| element.name == "w:p")
     {
         for run in paragraph.elements_mut().filter(|run| run.name == "w:r") {
-            run.word("w:rPr").word("w:color").set("w:val", "FF0000");
+            super::formatting::set_color(run.word("w:rPr"), "FF0000");
         }
     }
 }
@@ -431,7 +431,7 @@ fn table_metadata_in(body: &mut Element) -> Result<()> {
             for caption in captions {
                 if let Node::Element(paragraph) = &mut body.children[caption] {
                     for run in paragraph.elements_mut().filter(|run| run.name == "w:r") {
-                        run.word("w:rPr").word("w:color").set("w:val", "FF0000");
+                        super::formatting::set_color(run.word("w:rPr"), "FF0000");
                     }
                 }
             }

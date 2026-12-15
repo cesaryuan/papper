@@ -158,6 +158,7 @@ pub fn hex(bytes: &[u8]) -> String {
 
 /// Resolve OPC relationship paths within an archive without directory traversal.
 fn relationship_path(base: &str, target: &str) -> Option<String> {
+    let target = target.replace('\\', "/");
     let joined = if target.starts_with('/') {
         target.trim_start_matches('/').to_string()
     } else {

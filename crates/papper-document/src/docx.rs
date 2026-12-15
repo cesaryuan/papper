@@ -149,8 +149,7 @@ pub fn prepare_docx_metadata(effective: &EffectiveMetadata) -> Result<EffectiveM
         .pandoc_metadata
         .get("lang")
         .is_some_and(is_chinese_language)
-        && (!effective.pmt_settings.was_provided("docxShowLineNumbers")
-            || matches!(&effective.pmt_settings.fields().docx_show_line_numbers, LineNumberMode::Named(mode) if mode == "连续"))
+        && !effective.pmt_settings.was_provided("docxShowLineNumbers")
     {
         prepared
             .pmt_settings

@@ -19,6 +19,8 @@ local function normalize_attr_value(value)
   local normalized = trim(value)
   normalized = normalized:gsub('^"(.*)"$', "%1")
   normalized = normalized:gsub("^'(.*)'$", "%1")
+  normalized = normalized:gsub('^“(.*)”$', "%1")
+  normalized = normalized:gsub("^‘(.*)’$", "%1")
   return normalized:lower()
 end
 

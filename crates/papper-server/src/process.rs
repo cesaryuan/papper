@@ -13,7 +13,13 @@ pub(crate) const SERVER_UPDATE_SOURCE_ENV: &str = "PAPPER_SERVER_UPDATE_SOURCE";
 /// Start a service while preventing a daemon from keeping CLI capture handles alive.
 pub fn spawn_background(command: &mut Command) -> Result<Child> {
     #[cfg(windows)]
-    let _handles = InheritedStdHandles::clear()?;
+    {
+        static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _handles = InheritedStdHandles::clear()?;
+        Ok(command.spawn()?)
+    }
+    #[cfg(not(windows))]
     Ok(command.spawn()?)
 }
 

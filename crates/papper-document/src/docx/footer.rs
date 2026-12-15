@@ -777,7 +777,18 @@ fn remove_page_fields(paragraph: &mut Element) {
             });
         }
     }
-    for (start, end) in ranges.into_iter().rev() {
+    ranges.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in ranges {
+        if let Some((_, last_end)) = merged.last_mut()
+            && start <= *last_end + 1
+        {
+            *last_end = (*last_end).max(end);
+        } else {
+            merged.push((start, end));
+        }
+    }
+    for (start, end) in merged.into_iter().rev() {
         paragraph.children.drain(start..=end);
     }
 }

@@ -242,6 +242,8 @@ local function style_cell_blocks(blocks, style)
     if block.t == "Para" or block.t == "Plain" then
       -- Pipe-table cells are Plain blocks; HTML needs p elements for paragraph CSS.
       blocks[index] = style_paragraph(pandoc.Para(block.content), style)
+    elseif block.t == "Div" and block.attributes["custom-style"] ~= nil then
+      -- Preserve explicit paragraph styles inside table cells.
     elseif block.t == "Div" or block.t == "BlockQuote" then
       block.content = style_cell_blocks(block.content, style)
     elseif block.t == "BulletList" or block.t == "OrderedList" then
@@ -340,7 +342,7 @@ local function process_blocks(blocks)
     if follows_equation then
       local attributes = table_layout and { ["where-layout"] = "table" } or nil
       blocks[index] = style_paragraph(block, where_style, attributes)
-    elseif previous ~= nil and previous.t == "Table" and block.t == "Para" then
+    elseif previous ~= nil and previous.t == "Table" and not is_equation_layout_table(previous) and block.t == "Para" then
       blocks[index] = style_paragraph(block, after_table_style)
     end
     if not is_html_comment_block(block) then

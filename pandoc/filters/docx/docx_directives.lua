@@ -210,7 +210,9 @@ function Pandoc(doc)
     doc:walk({Figure = function(figure)
       if figure.classes:includes('subfigures') then
         figure:walk({Figure = function(child)
-          if child.identifier ~= figure.identifier then children[child.identifier] = true end
+          if child.identifier ~= '' and child.identifier ~= figure.identifier then
+            children[child.identifier] = true
+          end
         end})
       end
     end})

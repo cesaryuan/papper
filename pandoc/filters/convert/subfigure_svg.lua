@@ -164,7 +164,7 @@ local function caption_svg(x, y, width, content)
   end
   for _, run in ipairs(content) do
     local attrs = (run.bold and ' font-weight="bold"' or '') .. (run.italic and ' font-style="italic"' or '')
-      .. (run.script and (' font-size="70%" baseline-shift="' .. (run.script=='super' and '-0.4em' or '0.25em') .. '"') or '')
+      .. (run.script and (' font-size="70%" baseline-shift="' .. (run.script=='super' and '0.4em' or '-0.25em') .. '"') or '')
     local buffer, face = '', nil
     --- Emit adjacent characters as one styled run, choosing Song type for Han text.
     local function emit()

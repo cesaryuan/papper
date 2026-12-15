@@ -113,6 +113,7 @@ struct HttpState {
     conversion: Mutex<ConversionState>,
     version: RwLock<Value>,
     shutdown: AtomicBool,
+    draining: AtomicBool,
 }
 
 /// Preserve search precedence while removing duplicate resource directories.
@@ -299,7 +300,7 @@ impl ConversionState {
     /// Resolve source-local context independently of the service's working-directory project.
     fn source(&self, raw: &str, buffer: bool) -> Result<PathBuf> {
         let joined = self.config.project_dir.join(raw);
-        let source = if joined.exists() {
+        let source = if joined.is_file() {
             PathBuf::from(display_path(&joined.canonicalize()?))
         } else if buffer {
             let parent = joined
@@ -311,6 +312,11 @@ impl ConversionState {
         } else {
             bail!("Markdown file not found: {}", joined.display());
         };
+        anyhow::ensure!(
+            source.parent().is_some(),
+            "Source path has no parent: {}",
+            source.display()
+        );
         // Editors bootstrap with temporary Markdown outside the project, and
         // authored manuscripts may also live elsewhere. Canonicalization still
         // supplies consistent style/resource context for disk and buffer builds.
@@ -349,10 +355,11 @@ impl ConversionState {
         let roots = if explicit {
             self.config.resource_paths.clone()
         } else {
-            unique_paths(
-                std::iter::once(source.parent().unwrap().to_path_buf())
-                    .chain(self.config.resource_paths.clone()),
-            )
+            let parent = source
+                .parent()
+                .context("Source path has no parent")?
+                .to_path_buf();
+            unique_paths(std::iter::once(parent).chain(self.config.resource_paths.clone()))
         };
         self.assets.resource_roots(&roots);
         let disk_text;
@@ -730,8 +737,13 @@ fn render_reply_html(
         config.resource_paths.clone()
     } else {
         unique_paths(
-            std::iter::once(source.parent().unwrap().to_path_buf())
-                .chain(config.resource_paths.clone()),
+            std::iter::once(
+                source
+                    .parent()
+                    .unwrap_or(&config.project_dir)
+                    .to_path_buf(),
+            )
+            .chain(config.resource_paths.clone()),
         )
     };
     let resource_path = roots
@@ -1005,6 +1017,7 @@ pub fn run_server_with_options(
         version: RwLock::new(conversion.version()),
         conversion: Mutex::new(conversion),
         shutdown: AtomicBool::new(false),
+        draining: AtomicBool::new(false),
     });
     let active = Arc::new(AtomicUsize::new(0));
     eprintln!(
@@ -1027,8 +1040,16 @@ pub fn run_server_with_options(
             let state = Arc::clone(&state);
             let active = Arc::clone(&active);
             thread::spawn(move || {
-                handle_request(request, &state);
-                active.fetch_sub(1, Ordering::AcqRel);
+                struct ActiveGuard(Arc<AtomicUsize>);
+                impl Drop for ActiveGuard {
+                    fn drop(&mut self) {
+                        self.0.fetch_sub(1, Ordering::AcqRel);
+                    }
+                }
+                let _active_guard = ActiveGuard(active);
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    handle_request(request, &state);
+                }));
             });
         }
 
@@ -1057,6 +1078,7 @@ pub fn run_server_with_options(
                                     "[Pandoc server] Papper installation changed; restarting with runtime {}",
                                     candidate.identity
                                 );
+                                state.draining.store(true, Ordering::Release);
                                 restart = Some((path, candidate.identity));
                                 break;
                             }
@@ -1086,7 +1108,9 @@ pub fn run_server_with_options(
     eprintln!("[Pandoc server] Native service stopped");
     drop(watcher);
     drop(listener);
-    if let (Some((executable, identity)), Some(source)) = (restart, update_source) {
+    if !state.shutdown.load(Ordering::Acquire)
+        && let (Some((executable, identity)), Some(source)) = (restart, update_source)
+    {
         restart_with_runtime(&executable, &identity, config_path, host, port, &source)?;
     }
     Ok(())
@@ -1259,7 +1283,37 @@ fn json_response(value: &Value, status: u16) -> Response<std::io::Cursor<Vec<u8>
 fn handle_request(mut request: Request, shared: &HttpState) {
     let url = request.url().to_string();
     let method = request.method().clone();
+    // Reject cross-origin browser requests and DNS-rebinding Host headers.
+    for header in request.headers() {
+        let field = header.field.as_str().as_str();
+        let value = header.value.as_str().trim();
+        if field.eq_ignore_ascii_case("origin") && !is_loopback_origin(value) {
+            let _ = request.respond(json_response(&json!({"error":"Forbidden origin"}), 403));
+            return;
+        }
+        if field.eq_ignore_ascii_case("host") && !is_loopback_host(value) {
+            let _ = request.respond(json_response(&json!({"error":"Forbidden host"}), 403));
+            return;
+        }
+        if method == Method::Post
+            && field.eq_ignore_ascii_case("content-type")
+            && !value.to_ascii_lowercase().contains("application/json")
+        {
+            let _ = request.respond(json_response(
+                &json!({"error":"Content-Type must be application/json"}),
+                415,
+            ));
+            return;
+        }
+    }
     if method == Method::Get && url == "/version" {
+        if shared.conversion.is_poisoned() {
+            let _ = request.respond(json_response(
+                &json!({"error":"Service state unavailable"}),
+                503,
+            ));
+            return;
+        }
         // CLI health checks must not time out merely because another editor/CLI
         // request is running. Refresh opportunistically; identity stays stable.
         if let Ok(mut state) = shared.conversion.try_lock()
@@ -1278,6 +1332,11 @@ fn handle_request(mut request: Request, shared: &HttpState) {
     let mut state = match shared.conversion.lock() {
         Ok(state) => state,
         Err(_) => {
+            if method == Method::Post && url == "/shutdown" {
+                shared.shutdown.store(true, Ordering::Release);
+                let _ = request.respond(json_response(&json!({"ok":true}), 200));
+                return;
+            }
             let _ = request.respond(json_response(
                 &json!({"error":"Service state unavailable"}),
                 503,
@@ -1285,7 +1344,8 @@ fn handle_request(mut request: Request, shared: &HttpState) {
             return;
         }
     };
-    if shared.shutdown.load(Ordering::Acquire) {
+    if shared.shutdown.load(Ordering::Acquire) || shared.draining.load(Ordering::Acquire) {
+        drop(state);
         let _ = request.respond(json_response(&json!({"error":"Service is stopping"}), 503));
         return;
     }
@@ -1335,9 +1395,10 @@ fn handle_request(mut request: Request, shared: &HttpState) {
                 Ok(Value::Array(results))
             }
             "/config" => {
-                let config: ServerConfig = serde_json::from_value(payload)?;
+                let mut config: ServerConfig = serde_json::from_value(payload)?;
+                config.project_dir = canonical_project(&config.project_dir)?;
                 anyhow::ensure!(
-                    canonical_project(&config.project_dir)? == state.config.project_dir,
+                    config.project_dir == state.config.project_dir,
                     "Cannot change service project identity"
                 );
                 // Restart only when base conversion args change; metadata-only updates keep citation caches.
@@ -1378,6 +1439,7 @@ fn handle_request(mut request: Request, shared: &HttpState) {
     if let Ok(mut version) = shared.version.write() {
         *version = state.version();
     }
+    drop(state);
     match result {
         Ok(value) if url == "/convert/raw" => {
             let html = value["output"].as_str().unwrap_or_default().to_string();
@@ -1391,11 +1453,17 @@ fn handle_request(mut request: Request, shared: &HttpState) {
             };
             let timing = value["timings"]
                 .as_object()
-                .unwrap()
-                .iter()
-                .map(|(name, value)| format!("{name};dur={:.3}", value.as_f64().unwrap_or(0.0)))
-                .collect::<Vec<_>>()
-                .join(", ");
+                .map(|timings| {
+                    timings
+                        .iter()
+                        .map(|(name, value)| {
+                            let token = sanitize_timing_token(name);
+                            format!("{token};dur={:.3}", value.as_f64().unwrap_or(0.0))
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
             let mut response = Response::from_string(html).with_header(
                 Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap(),
             );
@@ -1405,7 +1473,9 @@ fn handle_request(mut request: Request, shared: &HttpState) {
                 ("X-PMT-Mode", value["mode"].as_str().unwrap_or("exact")),
                 ("Server-Timing", &timing),
             ] {
-                response = response.with_header(Header::from_bytes(name, content).unwrap());
+                if let Ok(header) = Header::from_bytes(name, content) {
+                    response = response.with_header(header);
+                }
             }
             let _ = request.respond(response);
         }
@@ -1425,9 +1495,50 @@ fn handle_request(mut request: Request, shared: &HttpState) {
     }
 }
 
+/// Allow only loopback origins to prevent cross-site browser CSRF.
+fn is_loopback_origin(origin: &str) -> bool {
+    let Some(rest) = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    is_loopback_host(rest.split('/').next().unwrap_or(""))
+}
+
+/// Allow only loopback Host headers to prevent DNS rebinding against local services.
+fn is_loopback_host(host: &str) -> bool {
+    let hostname = if let Some(rest) = host.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        host.split(':').next().unwrap_or("")
+    };
+    hostname.eq_ignore_ascii_case("localhost") || hostname == "127.0.0.1" || hostname == "::1"
+}
+
+/// Restrict Server-Timing metric names to RFC 7230 token ASCII characters.
+fn sanitize_timing_token(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "filter".into()
+    } else {
+        cleaned
+    }
+}
+
 /// Stop only the matching project service recorded by this native implementation.
 pub fn stop_project_server(project: &Path) -> Result<()> {
-    let state_file = project_work_dir(project)?.join("server-state.json");
+    let project = canonical_project(project)?;
+    let state_file = project_work_dir(&project)?.join("server-state.json");
     if !state_file.is_file() {
         return Ok(());
     }
@@ -1445,19 +1556,20 @@ pub fn stop_project_server(project: &Path) -> Result<()> {
         .call()
     {
         Ok(response) => response,
-        Err(ureq::Error::Transport(_)) => return Ok(()),
-        Err(error) => return Err(http_failure(error)),
+        Err(ureq::Error::Transport(_)) | Err(ureq::Error::Status(_, _)) => return Ok(()),
     };
-    let version: Value = response.into_json()?;
+    let Ok(version) = response.into_json::<Value>() else {
+        return Ok(());
+    };
     // PID plus project identity prevents deleting caches under an unrelated
     // service that has reused the old port after a crash or a reboot.
     if version["runtime"] != "rust"
         || version["pid"] != saved["pid"]
-        || version["project_dir"].as_str() != Some(display_path(project).as_str())
+        || version["project_dir"].as_str() != Some(display_path(&project).as_str())
     {
         return Ok(());
     }
-    shutdown_server(project, host, port, &version)
+    shutdown_server(&project, host, port, &version)
 }
 
 /// Gracefully stop an inspected project process before reusing its port or work files.
@@ -1473,7 +1585,20 @@ fn shutdown_server(project: &Path, host: &str, port: u16, version: &Value) -> Re
             .get(&format!("{address}/version"))
             .call()
         {
-            Err(ureq::Error::Transport(_)) => return Ok(()),
+            Err(ureq::Error::Transport(transport)) => {
+                // Only a refused/closed connection proves the listener stopped;
+                // a read timeout can happen while the old server is still draining.
+                let is_timeout = matches!(
+                    transport.kind(),
+                    ureq::ErrorKind::Io
+                ) && transport
+                    .to_string()
+                    .to_ascii_lowercase()
+                    .contains("timed out");
+                if !is_timeout {
+                    return Ok(());
+                }
+            }
             Ok(response) => {
                 let current: Value = response.into_json()?;
                 anyhow::ensure!(

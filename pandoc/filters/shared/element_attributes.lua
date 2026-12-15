@@ -5,10 +5,10 @@ local attributes = {}
 
 --- Load the authored catalog and fail explicitly if packaged resources are incomplete
 function attributes.load(path)
-  local file, message = io.open(path, 'rb')
-  if not file then error('Cannot read Papper element attributes: ' .. tostring(message)) end
-  local source = file:read('*a')
-  file:close()
+  local ok, source = pcall(pandoc.system.read_file, path)
+  if not ok or not source then
+    error('Cannot read Papper element attributes: ' .. tostring(source))
+  end
   return pandoc.json.decode(source)
 end
 

@@ -3,7 +3,6 @@
 use anyhow::{Context, Result};
 use papper_core::paths::{atomic_write, home_dir};
 use roxmltree::Document;
-use serde_yaml::{Mapping, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
@@ -12,7 +11,8 @@ use std::time::Duration;
 
 /// Staged metadata and optional style, published only after the DOCX conversion succeeds.
 pub(crate) struct RestoredCsl {
-    pub metadata: PathBuf,
+    pub zotero_style_id: String,
+    pub zotero_style_locale: Option<String>,
     pub csl: Option<PathBuf>,
 }
 
@@ -182,14 +182,20 @@ impl CslResolver {
         Ok(id.trim().to_owned())
     }
 
-    /// Treat Zotero's HTTP/HTTPS and www aliases as the same identity, preserving custom IDs.
-    fn identity(id: &str) -> &str {
-        id.trim()
+    /// Treat Zotero's HTTP/HTTPS, www, and citationstyles.org aliases as the same identity.
+    fn identity(id: &str) -> std::borrow::Cow<'_, str> {
+        let stripped = id
+            .trim()
             .trim_end_matches('/')
             .strip_prefix("https://")
             .or_else(|| id.trim().trim_end_matches('/').strip_prefix("http://"))
             .unwrap_or(id.trim().trim_end_matches('/'))
-            .trim_start_matches("www.")
+            .trim_start_matches("www.");
+        if let Some(slug) = stripped.strip_prefix("citationstyles.org/styles/") {
+            std::borrow::Cow::Owned(format!("zotero.org/styles/{slug}"))
+        } else {
+            std::borrow::Cow::Borrowed(stripped)
+        }
     }
 
     /// Find an installed style by its embedded ID, including files renamed or edited by users.
@@ -221,11 +227,10 @@ impl CslResolver {
     }
 
     /// Map only public repository identities to filenames; never fetch arbitrary document URLs.
-    fn public_slug(id: &str) -> Result<&str> {
+    fn public_slug(id: &str) -> Result<String> {
         let identity = Self::identity(id);
         let slug = identity
             .strip_prefix("zotero.org/styles/")
-            .or_else(|| identity.strip_prefix("citationstyles.org/styles/"))
             .context("Custom CSL style is not installed locally; use --zotero-data-dir")?;
         anyhow::ensure!(
             !slug.is_empty()
@@ -234,7 +239,7 @@ impl CslResolver {
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
             "Invalid public CSL style ID"
         );
-        Ok(slug)
+        Ok(slug.to_owned())
     }
 
     /// Obtain a complete style without letting damaged cache entries override a local copy.
@@ -302,7 +307,7 @@ impl CslResolver {
     /// Flatten dependent styles so subsequent builds need no parent-style network access.
     fn resolve(&self, id: &str, visited: &mut HashSet<String>) -> Result<String> {
         anyhow::ensure!(
-            visited.len() < 16 && visited.insert(Self::identity(id).to_owned()),
+            visited.len() < 16 && visited.insert(Self::identity(id).into_owned()),
             "Cyclic or excessively deep CSL dependency: {id}"
         );
         let text = self.load(id)?;
@@ -371,17 +376,6 @@ impl RestoredCsl {
             return Ok(None);
         };
         println!("[convert] Zotero CSL identity: {}", preferences.id);
-        let mut metadata = Mapping::new();
-        metadata.insert(
-            Value::from("zotero-style-id"),
-            Value::from(preferences.id.clone()),
-        );
-        if let Some(locale) = &preferences.locale {
-            metadata.insert(
-                Value::from("zotero-style-locale"),
-                Value::from(locale.clone()),
-            );
-        }
         let resolver = CslResolver::new(data_dir, offline);
         let csl = match resolver
             .resolve(&preferences.id, &mut HashSet::new())
@@ -390,10 +384,6 @@ impl RestoredCsl {
             Ok(text) => {
                 let csl = output.with_extension("csl");
                 atomic_write(&csl, text.as_bytes())?;
-                metadata.insert(
-                    Value::from("csl"),
-                    Value::from(csl.file_name().unwrap().to_string_lossy().into_owned()),
-                );
                 Some(csl)
             }
             Err(error) => {
@@ -404,10 +394,9 @@ impl RestoredCsl {
                 None
             }
         };
-        let metadata_file = output.with_extension("csl.yml");
-        atomic_write(&metadata_file, serde_yaml::to_string(&metadata)?.as_bytes())?;
         Ok(Some(Self {
-            metadata: metadata_file,
+            zotero_style_id: preferences.id,
+            zotero_style_locale: preferences.locale,
             csl,
         }))
     }

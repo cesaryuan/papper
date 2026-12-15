@@ -11,6 +11,24 @@ use std::process::{Child, Command};
 pub(super) struct ProcessTree {
     #[cfg(windows)]
     _job: std::os::windows::io::OwnedHandle,
+    #[cfg(unix)]
+    pgid: i32,
+}
+
+#[cfg(unix)]
+impl Drop for ProcessTree {
+    fn drop(&mut self) {
+        if self.pgid > 0 {
+            unsafe extern "C" {
+                fn kill(pid: i32, sig: i32) -> i32;
+            }
+            // Terminate the entire worker process group (SIGKILL = 9) so
+            // grandchildren cannot hold stdout pipes open after shutdown.
+            unsafe {
+                kill(-self.pgid, 9);
+            }
+        }
+    }
 }
 
 impl ProcessTree {
@@ -45,7 +63,15 @@ impl ProcessTree {
             }
             Ok((child, tree))
         }
-        #[cfg(not(windows))]
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+            let child = command.spawn()?;
+            let pgid = i32::try_from(child.id()).unwrap_or(0);
+            Ok((child, Self { pgid }))
+        }
+        #[cfg(not(any(windows, unix)))]
         {
             Ok((command.spawn()?, Self {}))
         }
@@ -105,6 +131,7 @@ fn resume_child(pid: u32) -> io::Result<()> {
         let mut entry: THREADENTRY32 = std::mem::zeroed();
         entry.dwSize = std::mem::size_of_val(&entry) as u32;
         let mut found = Thread32First(snapshot.as_raw_handle(), &mut entry);
+        let mut resumed_any = false;
         while found != 0 {
             if entry.th32OwnerProcessID == pid {
                 let raw = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
@@ -112,12 +139,18 @@ fn resume_child(pid: u32) -> io::Result<()> {
                     return Err(io::Error::last_os_error());
                 }
                 let thread = OwnedHandle::from_raw_handle(raw);
-                if ResumeThread(thread.as_raw_handle()) == u32::MAX {
+                let previous = ResumeThread(thread.as_raw_handle());
+                if previous == u32::MAX {
                     return Err(io::Error::last_os_error());
                 }
-                return Ok(());
+                if previous > 0 {
+                    resumed_any = true;
+                }
             }
             found = Thread32Next(snapshot.as_raw_handle(), &mut entry);
+        }
+        if resumed_any {
+            return Ok(());
         }
         Err(io::Error::new(
             io::ErrorKind::NotFound,

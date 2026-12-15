@@ -38,8 +38,8 @@ SDK 正式输出不同。
 `source` 与 `source_text`，返回 PDF 字节和 DOCX/PDF 耗时、Pandoc PID 响应头。
 
 CLI 提供现有完整 DOCX 构建回调，服务内部直接调用 crates.io 上
-`docxide-pdf` 0.21.4 的字节转换接口。该依赖关闭默认功能，不编译其 CLI；
-visual 测试 CLI 保留自己的基线版本。无需另外安装 Docxide，
+`docxide-pdf` 0.23.0 的字节转换接口。该依赖关闭默认功能，不编译其 CLI；
+视觉测试 CLI 固定到同一个发布版本。预览无需另外安装 Docxide，
 也不调用其可执行文件。常驻 Pandoc、引用依赖缓存和现有公式／图片缓存继续复用。
 PDF 仍全量生成，浏览器随后只绘制附近页；没有实现 DOCX 或 PDF 的增量分页。
 

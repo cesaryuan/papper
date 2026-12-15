@@ -41,10 +41,13 @@ fn citation_keys(text: &str) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut keys = Vec::new();
     for capture in regex.captures_iter(text).flatten() {
-        let key = capture[1].to_owned();
-        if !["sec:", "fig:", "tbl:", "eq:"]
-            .iter()
-            .any(|prefix| key.starts_with(prefix))
+        let key = capture[1]
+            .trim_end_matches(['.', ':', '?', '/', '-'])
+            .to_owned();
+        if !key.is_empty()
+            && !["sec:", "fig:", "tbl:", "eq:"]
+                .iter()
+                .any(|prefix| key.starts_with(prefix))
             && seen.insert(key.clone())
         {
             keys.push(key);
@@ -78,7 +81,7 @@ fn inline_text(value: &Value) -> String {
             .and_then(Value::as_str)
             .unwrap_or("")
             .into(),
-        "Superscript" => format!("^{}^", inlines_text(content)),
+        "Superscript" => format!("^{}^", inlines_text(content).replace(' ', r"\ ")),
         "Emph" | "Strong" | "SmallCaps" | "Strikeout" | "Subscript" => inlines_text(content),
         "Span" | "Link" | "Cite" | "Quoted" => inlines_text(&content[1]),
         "RawInline" => content[1].as_str().unwrap_or("").into(),
@@ -214,19 +217,25 @@ fn resolve_probe(
     Ok(resolved)
 }
 
-/// Return a cross-reference's numeric portion when prose supplies its English prefix.
+/// Return a cross-reference's numeric portion when prose supplies a known prefix.
 fn number_only(label: &str, display: &str) -> String {
-    let prefix = match label.split(':').next().unwrap_or("") {
-        "sec" => "Section",
-        "fig" => "Figure",
-        "tbl" => "Table",
-        "eq" => "Equation",
+    let prefixes: &[&str] = match label.split(':').next().unwrap_or("") {
+        "sec" => &["Section", "Sec.", "节"],
+        "fig" => &["Figure", "Fig.", "图"],
+        "tbl" => &["Table", "Tbl.", "表"],
+        "eq" => &["Equation", "Eq.", "式"],
         _ => return display.into(),
     };
-    pattern(&format!(r"(?i)^{}\s+", regex::escape(prefix)))
-        .replace(display, "")
-        .trim()
-        .into()
+    for prefix in prefixes {
+        let stripped = pattern(&format!(r"(?i)^{}\s*", regex::escape(prefix)))
+            .replace(display, "")
+            .trim()
+            .to_owned();
+        if stripped != display.trim() && !stripped.is_empty() {
+            return stripped;
+        }
+    }
+    display.trim().into()
 }
 
 /// Substitute the whole label, protecting dotted labels from shorter prefix matches.
@@ -323,10 +332,10 @@ fn add_caption_numbers(text: &str, references: &BTreeMap<String, String>) -> Str
         .into_owned()
 }
 
-/// Match labeled display equations without swallowing triple-dollar boundaries.
+/// Match labeled display equations without crossing intervening `$$` boundaries.
 fn equation_pattern() -> FancyRegex {
     FancyRegex::new(&format!(
-        r"(?s)(?<!\$)\$\$(?!\$)(.*?)(?<!\$)\$\$(?!\$)\s*\{{#(eq:{LABEL})([^}}]*)\}}"
+        r"(?s)(?<!\$)\$\$(?!\$)((?:(?!\$\$).)*?)(?<!\$)\$\$(?!\$)\s*\{{#(eq:{LABEL})([^}}]*)\}}"
     ))
     .expect("equation regex")
 }
@@ -355,7 +364,11 @@ fn replace_equations(
             if format == ReplyFormat::Html {
                 // A bare `(2)` paragraph is a Markdown list marker; keep the
                 // manuscript label inside the displayed formula instead.
-                return format!("$$ {math} \\tag{{{}}} $$", number.trim_matches(['(', ')']));
+                let inner = number
+                    .strip_prefix('(')
+                    .and_then(|s| s.strip_suffix(')'))
+                    .unwrap_or(&number);
+                return format!("$$ {math} \\tag{{{inner}}} $$");
             }
             format!("{tab}${math}${tab}{number}")
         })
@@ -384,8 +397,11 @@ fn replace_citations(
     for key in keys {
         let display = &singles[key];
         resolved = resolved.replace(&format!("[@{key}]"), display);
-        let regex = FancyRegex::new(&format!(r"(?<![\w:])@{}\b", regex::escape(key)))
-            .expect("citation replace regex");
+        let regex = FancyRegex::new(&format!(
+            r"(?<![\w:])@{}(?![A-Za-z0-9_:.#/$%&+?<>~/-]*[A-Za-z0-9_])",
+            regex::escape(key)
+        ))
+        .expect("citation replace regex");
         resolved = regex.replace_all(&resolved, display.as_str()).into_owned();
     }
     for (index, original) in protected.iter().enumerate() {

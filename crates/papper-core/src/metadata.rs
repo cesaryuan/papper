@@ -26,6 +26,7 @@ pub struct PmtSettings {
     provided: BTreeSet<SettingField>,
     pub pandoc_metadata: Map<String, Value>,
     pub reply: Option<ReplySettings>,
+    reply_cleared: bool,
 }
 
 /// Keep validated reply-specific overrides separate from base configuration.
@@ -173,11 +174,15 @@ fn yaml_integer(raw: &str) -> Option<Value> {
 /// Parse YAML 1.1 float spellings without converting plain scientific notation strings.
 fn yaml_float(raw: &str, explicit: bool) -> Result<Option<Value>> {
     static FLOAT: OnceLock<Regex> = OnceLock::new();
-    let grammar = FLOAT.get_or_init(|| Regex::new(r"^(?:[-+]?[0-9][0-9_]*\.[0-9_]*(?:[eE][-+][0-9]+)?|\.[0-9][0-9_]*(?:[eE][-+][0-9]+)?|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$").expect("valid YAML float grammar"));
+    let grammar = FLOAT.get_or_init(|| Regex::new(r"^(?:[-+]?[0-9][0-9_]*\.[0-9_]*(?:[eE][-+][0-9]+)?|[-+]?\.[0-9][0-9_]*(?:[eE][-+][0-9]+)?|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$").expect("valid YAML float grammar"));
     if !explicit && !grammar.is_match(raw) {
         return Ok(None);
     }
     let cleaned = raw.replace('_', "");
+    let lower = cleaned.to_ascii_lowercase();
+    if matches!(lower.as_str(), ".inf" | "+.inf" | "-.inf" | ".nan") {
+        bail!("Non-finite YAML number cannot be represented in Pandoc metadata: {raw}");
+    }
     let number = if cleaned.contains(':') {
         let negative = cleaned.starts_with('-');
         let digits = cleaned.trim_start_matches(['-', '+']);
@@ -389,32 +394,55 @@ pub fn parse_yaml_file(path: impl AsRef<Path>) -> Result<Map<String, Value>> {
     )
 }
 
-/// Cache the current front-matter recognition grammar for repeated build requests.
-fn header_pattern() -> &'static Regex {
-    static PATTERN: OnceLock<Regex> = OnceLock::new();
-    PATTERN
-        .get_or_init(|| Regex::new(r"(?s)^---\s*\n(.*?)\n---").expect("valid front-matter grammar"))
+/// Locate a leading YAML front-matter block: returns ((yaml_start, yaml_end), body_start).
+fn front_matter_bounds(text: &str) -> Option<((usize, usize), usize)> {
+    let start = text.strip_prefix('\u{feff}').map_or(0, |_| '\u{feff}'.len_utf8());
+    let rest = &text[start..];
+    let first_newline = rest.find('\n')?;
+    let first_line = rest[..first_newline].trim_end_matches('\r');
+    if !first_line.starts_with("---") || !first_line[3..].bytes().all(|b| b == b' ' || b == b'\t') {
+        return None;
+    }
+    let yaml_start = start + first_newline + 1;
+    let mut cursor = yaml_start;
+    while cursor <= text.len() {
+        let remaining = &text[cursor..];
+        let (line_end, next_cursor) = match remaining.find('\n') {
+            Some(pos) => (cursor + pos, cursor + pos + 1),
+            None => (text.len(), text.len() + 1),
+        };
+        let line = text[cursor..line_end].trim_end_matches('\r');
+        if line.starts_with("---") && line[3..].bytes().all(|b| b == b' ' || b == b'\t') {
+            let body_start = next_cursor.min(text.len());
+            return Some(((yaml_start, cursor), body_start));
+        }
+        if next_cursor > text.len() {
+            break;
+        }
+        cursor = next_cursor;
+    }
+    None
 }
 
 /// Parse metadata from an immutable manuscript snapshot rather than rereading a file.
 pub fn parse_yaml_header_text(text: &str, source: &Path) -> Result<Map<String, Value>> {
-    let Some(captures) = header_pattern().captures(text) else {
+    let Some(((yaml_start, yaml_end), _)) = front_matter_bounds(text) else {
         bail!(
             "No YAML front matter found in markdown file: {}",
             source.display()
         )
     };
-    parse_yaml_mapping(&captures[1], source)
+    let yaml = text[yaml_start..yaml_end].replace("\r\n", "\n");
+    parse_yaml_mapping(&yaml, source)
         .with_context(|| format!("YAML front matter must be a mapping: {}", source.display()))
 }
 
 /// Identify replies only from their own header, resolving paths beside the reply.
 pub fn reply_manuscript_text(text: &str, source: &Path) -> Result<Option<PathBuf>> {
-    let normalized = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
-    if !header_pattern().is_match(&normalized) {
+    if front_matter_bounds(text).is_none() {
         return Ok(None);
     }
-    let header = parse_yaml_header_text(&normalized, source)?;
+    let header = parse_yaml_header_text(text, source)?;
     let Some(value) = header.get("reply") else {
         return Ok(None);
     };
@@ -440,22 +468,15 @@ pub fn parse_yaml_header(path: impl AsRef<Path>) -> Result<Map<String, Value>> {
     let path = path.as_ref();
     parse_yaml_header_text(
         &fs::read_to_string(path)
-            .with_context(|| format!("Cannot read manuscript: {}", path.display()))?
-            .replace("\r\n", "\n"),
+            .with_context(|| format!("Cannot read manuscript: {}", path.display()))?,
         path,
     )
 }
 
 /// Remove a validated front-matter block so Pandoc cannot merge it a second time.
 pub fn markdown_without_yaml_header(text: &str) -> &str {
-    static PATTERN: OnceLock<Regex> = OnceLock::new();
-    let expression = PATTERN.get_or_init(|| {
-        Regex::new(r"(?s)\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|$)")
-            .expect("valid header-removal grammar")
-    });
-    expression
-        .find(text)
-        .map(|matched| &text[matched.end()..])
+    front_matter_bounds(text)
+        .map(|(_, body_start)| &text[body_start..])
         .unwrap_or(text)
 }
 
@@ -570,11 +591,12 @@ fn validate_field(name: &str, value: &Value) -> Result<Value> {
     }
 }
 
-/// Keep Papper values, Pandoc metadata and optional reviewer overrides separate.
+/// Keep Papper values, Pandoc metadata, optional reviewer overrides, and explicit null-clear flag separate.
 type StyleDomains = (
     Map<String, Value>,
     Map<String, Value>,
     Option<ReplySettings>,
+    bool,
 );
 
 /// Separate explicit Papper and Pandoc domains, rejecting misspelled owned settings.
@@ -591,6 +613,7 @@ fn split_style_mapping(
             source.display()
         ),
     };
+    let reply_cleared = raw.get("reply").is_some_and(Value::is_null);
     let reply = match raw.get("reply") {
         None | Some(Value::Null) => None,
         Some(Value::Object(_)) if section == "reply" => {
@@ -615,16 +638,18 @@ fn split_style_mapping(
         }
         let value = match (name.as_str(), value.as_str()) {
             ("docxReferenceDoc", Some(raw)) if !raw.trim().is_empty() => {
-                let path = expand_home(raw);
-                json!(absolute_path(
-                    &source.parent().unwrap_or(Path::new(".")).join(path)
-                )?)
+                let path = expand_home(raw.trim());
+                json!(
+                    absolute_path(&source.parent().unwrap_or(Path::new(".")).join(path))?
+                        .to_string_lossy()
+                        .into_owned()
+                )
             }
             _ => value.clone(),
         };
         settings.insert(name.clone(), value);
     }
-    Ok((settings, pandoc_metadata, reply))
+    Ok((settings, pandoc_metadata, reply, reply_cleared))
 }
 
 impl Default for PmtSettings {
@@ -635,8 +660,105 @@ impl Default for PmtSettings {
             provided: BTreeSet::new(),
             pandoc_metadata: Map::new(),
             reply: None,
+            reply_cleared: false,
         }
     }
+}
+
+/// Merge two docxStyle entries while resolving mutually exclusive indents and shorthands.
+fn merge_docx_style_entry(
+    base: &Map<String, Value>,
+    overrides: &Map<String, Value>,
+) -> Map<String, Value> {
+    let mut base = base.clone();
+    // Resolve conflicting first-line indentation modes across layers.
+    let override_has_chars = overrides
+        .get("firstLineIndentChars")
+        .is_some_and(|v| !v.is_null());
+    let override_indent = overrides.get("indentation").and_then(Value::as_object);
+    let override_has_first = override_indent
+        .and_then(|m| m.get("firstLine"))
+        .is_some_and(|v| !v.is_null());
+    let override_has_hanging = override_indent
+        .and_then(|m| m.get("hanging"))
+        .is_some_and(|v| !v.is_null());
+    if override_has_chars
+        && let Some(Value::Object(indent)) = base.get_mut("indentation")
+    {
+        indent.remove("firstLine");
+        indent.remove("hanging");
+    }
+    if override_has_first || override_has_hanging {
+        base.remove("firstLineIndentChars");
+        if let Some(Value::Object(indent)) = base.get_mut("indentation") {
+            if override_has_first {
+                indent.remove("hanging");
+            }
+            if override_has_hanging {
+                indent.remove("firstLine");
+            }
+        }
+    }
+    // Expand fontFamily string shorthand before merging nested slot overrides.
+    if let (Some(Value::String(family)), Some(Value::Object(_))) =
+        (base.get("fontFamily").cloned(), overrides.get("fontFamily"))
+    {
+        base.insert(
+            "fontFamily".into(),
+            json!({ "western": family, "chinese": family }),
+        );
+    }
+    // Expand borders shorthand and let higher-priority `all` reset inherited side overrides.
+    if let Some(Value::Object(over_borders)) = overrides.get("borders") {
+        if let Some(Value::String(shorthand)) = base.get("borders").cloned() {
+            base.insert("borders".into(), json!({ "all": shorthand }));
+        }
+        if over_borders.contains_key("all")
+            && let Some(Value::Object(base_borders)) = base.get_mut("borders")
+        {
+            for side in ["top", "bottom", "left", "right", "between"] {
+                if !over_borders.contains_key(side) {
+                    base_borders.remove(side);
+                }
+            }
+        }
+    }
+    merge_metadata(&base, overrides)
+}
+
+/// Merge docxStyle maps while preserving override precedence across localized style aliases.
+fn merge_docx_styles(
+    base: &Map<String, Value>,
+    overrides: &Map<String, Value>,
+) -> Map<String, Value> {
+    let mut merged = base.clone();
+    for (key, value) in overrides {
+        let aliases = crate::style_values::candidate_style_names_for(key);
+        let existing_key = merged.keys().find(|candidate| {
+            *candidate == key
+                || (!aliases.is_empty()
+                    && aliases
+                        .iter()
+                        .any(|alias| alias.eq_ignore_ascii_case(candidate)))
+        }).cloned();
+        let next = match (
+            existing_key.as_deref().and_then(|k| merged.get(k)),
+            value,
+        ) {
+            (Some(Value::Object(old)), Value::Object(new)) => {
+                Value::Object(merge_docx_style_entry(old, new))
+            }
+            _ => value.clone(),
+        };
+        // Remove the prior key (or alias) before inserting so higher-priority layers
+        // always stay at the end of IndexMap iteration order.
+        if let Some(old_key) = existing_key {
+            merged.shift_remove(&old_key);
+        }
+        merged.shift_remove(key);
+        merged.insert(key.clone(), next);
+    }
+    merged
 }
 
 /// Merge footer configuration by source priority, including the legacy visibility switch.
@@ -651,7 +773,17 @@ fn merge_settings(base: &Map<String, Value>, overrides: &Map<String, Value>) -> 
     } else if overrides.contains_key("docxShowPageNumbers") {
         base.remove("docxFooter");
     }
-    merge_metadata(&base, &overrides)
+    let merged_styles = match (base.get("docxStyle"), overrides.get("docxStyle")) {
+        (Some(Value::Object(old)), Some(Value::Object(new))) => {
+            Some(Value::Object(merge_docx_styles(old, new)))
+        }
+        _ => None,
+    };
+    let mut merged = merge_metadata(&base, &overrides);
+    if let Some(styles) = merged_styles {
+        merged.insert("docxStyle".into(), styles);
+    }
+    merged
 }
 
 /// Resolve both font paths against their owning style without treating family names as paths.
@@ -733,10 +865,12 @@ impl PmtSettings {
     /// Validate either a style file or a manuscript-local style mapping with shared rules.
     fn from_style_mapping(raw: &Map<String, Value>, source: &Path, section: &str) -> Result<Self> {
         let result: Result<Self> = (|| {
-            let (values, pandoc_metadata, reply) = split_style_mapping(raw, source, section)?;
+            let (values, pandoc_metadata, reply, reply_cleared) =
+                split_style_mapping(raw, source, section)?;
             let mut settings = Self::from_mapping(&merge_settings(&Map::new(), &values))?;
             settings.pandoc_metadata = pandoc_metadata;
             settings.reply = reply;
+            settings.reply_cleared = reply_cleared;
             settings.set_math_font(resolve_math_font_paths(
                 &settings.fields.mathtype_typst_math_font,
                 source,
@@ -825,7 +959,7 @@ impl PmtSettings {
             return Ok(self.clone());
         };
         let mut result = Self::from_mapping(&merge_settings(
-            &self.to_mapping(false),
+            &self.to_mapping(true),
             &reply.pmt_overrides.to_mapping(),
         ))?;
         result.pandoc_metadata = merge_metadata(&self.pandoc_metadata, &reply.pandoc_metadata);
@@ -850,7 +984,7 @@ impl PmtSettings {
 impl ReplySettings {
     /// Validate reply fields as an override layer rather than installing fresh defaults.
     pub fn from_mapping(raw: &Map<String, Value>, source: &Path) -> Result<Self> {
-        let (pmt, pandoc_metadata, _) = split_style_mapping(raw, source, "reply")?;
+        let (pmt, pandoc_metadata, _, _) = split_style_mapping(raw, source, "reply")?;
         let mut settings = PmtSettings::from_mapping(&merge_settings(&Map::new(), &pmt))?;
         settings.set_math_font(resolve_math_font_paths(
             &settings.fields.mathtype_typst_math_font,
@@ -973,26 +1107,33 @@ pub fn load_effective_metadata_text(
                 ))?;
                 merged.pandoc_metadata =
                     merge_metadata(&previous.pandoc_metadata, &current.pandoc_metadata);
-                // Reply overrides are a separate domain and must survive source-local overlays.
-                merged.reply = match (&previous.reply, &current.reply) {
-                    (Some(base), Some(overrides)) => Some(ReplySettings {
-                        pmt_overrides: serde_json::from_value(Value::Object(merge_settings(
-                            &base.pmt_overrides.to_mapping(),
-                            &overrides.pmt_overrides.to_mapping(),
-                        )))?,
-                        pandoc_metadata: merge_metadata(
-                            &base.pandoc_metadata,
-                            &overrides.pandoc_metadata,
-                        ),
-                    }),
-                    (base, overrides) => overrides.clone().or_else(|| base.clone()),
-                };
+                // Reply overrides are a separate domain and must survive source-local overlays,
+                // unless the higher-priority style explicitly set `reply: null`.
+                if current.reply_cleared {
+                    merged.reply = None;
+                    merged.reply_cleared = true;
+                } else {
+                    merged.reply_cleared = previous.reply_cleared && current.reply.is_none();
+                    merged.reply = match (&previous.reply, &current.reply) {
+                        (Some(base), Some(overrides)) => Some(ReplySettings {
+                            pmt_overrides: serde_json::from_value(Value::Object(merge_settings(
+                                &base.pmt_overrides.to_mapping(),
+                                &overrides.pmt_overrides.to_mapping(),
+                            )))?,
+                            pandoc_metadata: merge_metadata(
+                                &base.pandoc_metadata,
+                                &overrides.pandoc_metadata,
+                            ),
+                        }),
+                        (base, overrides) => overrides.clone().or_else(|| base.clone()),
+                    };
+                }
                 merged
             }
         });
     }
-    let normalized_text = text.replace("\r\n", "\n");
-    let has_header = header_pattern().is_match(&normalized_text);
+    let normalized_text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let has_header = front_matter_bounds(&normalized_text).is_some();
     let mut manuscript = if has_header {
         parse_yaml_header_text(&normalized_text, source)?
     } else if options.allow_missing_header {
@@ -1085,11 +1226,18 @@ pub fn load_effective_metadata_text(
         layers.push((project.to_mapping(true), false));
         pandoc_defaults = merge_metadata(&pandoc_defaults, &project_metadata);
     }
-    if options.reply && !clears_reply {
+    let project_clears_reply = project_settings
+        .as_ref()
+        .is_some_and(|settings| settings.reply_cleared);
+    if options.reply && !clears_reply && !project_clears_reply {
         for (settings, bundled) in [(Some(&defaults), true), (project_settings.as_ref(), false)] {
             if let Some(reply) = settings.and_then(|settings| settings.reply.as_ref()) {
                 layers.push((reply.pmt_overrides.to_mapping(), bundled));
-                pandoc_defaults = merge_metadata(&pandoc_defaults, &reply.pandoc_metadata);
+                let mut reply_meta = reply.pandoc_metadata.clone();
+                if reply_meta.get("csl").is_some_and(is_empty) {
+                    reply_meta.remove("csl");
+                }
+                pandoc_defaults = merge_metadata(&pandoc_defaults, &reply_meta);
             }
         }
     }

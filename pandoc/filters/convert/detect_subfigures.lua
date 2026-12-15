@@ -72,6 +72,7 @@ local function caption_number(inlines, allow_missing)
   if not body then return nil end
   local number, suffix = body:match('^(%d+)(.*)$')
   local tail = (suffix or body):gsub('^%s+', '')
+  local matched_sep = false
   for _, dash in ipairs(dashes) do
     if tail:sub(1, #dash) == dash then
       local part, remaining = tail:sub(#dash + 1):match('^%s*(%d+)(.*)$')
@@ -81,7 +82,14 @@ local function caption_number(inlines, allow_missing)
       end
       if not part or not (number or allow_missing) then return nil end
       number, suffix = (number or '') .. '-' .. part, remaining
+      matched_sep = true
       break
+    end
+  end
+  if not matched_sep and number then
+    local part, remaining = tail:match('^%.(%d+)(.*)$')
+    if part then
+      number, suffix = number .. '.' .. part, remaining
     end
   end
   if not number then return nil end
@@ -112,7 +120,8 @@ local function paragraph(block)
     if #block.content == 1 then return paragraph(block.content[1]) end
   elseif block.t == 'OrderedList' and #block.content == 1 and #block.content[1] == 1 then
     local attrs = block.listAttributes
-    if attrs.style == 'LowerAlpha' or attrs.style == 'UpperAlpha' then
+    if (attrs.style == 'LowerAlpha' or attrs.style == 'UpperAlpha')
+      and attrs.start >= 1 and attrs.start <= 26 then
       local content = paragraph(block.content[1][1])
       if content then
         local letter = string.char((attrs.style == 'LowerAlpha' and 96 or 64) + attrs.start)

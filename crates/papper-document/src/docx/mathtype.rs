@@ -127,6 +127,7 @@ pub(super) fn convert_package(
         .unwrap_or(0)
         + 1;
     let mut replacements = BTreeMap::new();
+    let mut ole_parts = Vec::new();
     for (offset, binding) in bindings.iter().enumerate() {
         let index = offset + 1;
         replacements.insert(binding.marker.clone(), None);
@@ -163,6 +164,7 @@ pub(super) fn convert_package(
                     ole_name.trim_start_matches("word/"),
                 );
                 package.entries.insert(image_name, equation.wmf);
+                ole_parts.push(ole_name.clone());
                 package.entries.insert(ole_name, equation.ole);
                 report.converted += 1;
                 report.cache_hits += usize::from(equation.cache_hit);
@@ -180,15 +182,34 @@ pub(super) fn convert_package(
     for (prefix, uri) in [("w", W), ("r", R), ("v", V), ("o", O), ("w14", W14)] {
         document.set(&format!("xmlns:{prefix}"), uri);
     }
-    content_type(
-        &mut content_types,
-        "bin",
-        "application/vnd.openxmlformats-officedocument.oleObject",
-    );
+    let bin_default_conflicts = content_types.elements().any(|element| {
+        element.name.ends_with("Default")
+            && element
+                .attr("Extension")
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("bin"))
+            && element.attr("ContentType")
+                != Some("application/vnd.openxmlformats-officedocument.oleObject")
+    });
+    if bin_default_conflicts {
+        for part in &ole_parts {
+            content_type_override(
+                &mut content_types,
+                &format!("/{part}"),
+                "application/vnd.openxmlformats-officedocument.oleObject",
+            );
+        }
+    } else {
+        content_type(
+            &mut content_types,
+            "bin",
+            "application/vnd.openxmlformats-officedocument.oleObject",
+        );
+    }
     content_type(&mut content_types, "wmf", "image/x-wmf");
     package.set_xml("word/document.xml", &document);
     package.set_xml("word/_rels/document.xml.rels", &rels);
     package.set_xml("[Content_Types].xml", &content_types);
+    strip_note_markers(package)?;
     Ok(report)
 }
 
@@ -349,10 +370,12 @@ fn relationship(root: &mut Element, id: &str, kind: &str, target: &str) {
 
 /// Resolve newly generated binary parts without changing unrelated content declarations.
 fn content_type(root: &mut Element, extension: &str, content: &str) {
-    if let Some(item) = root
-        .elements_mut()
-        .find(|element| element.attr("Extension") == Some(extension))
-    {
+    if let Some(item) = root.elements_mut().find(|element| {
+        element.name.ends_with("Default")
+            && element
+                .attr("Extension")
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
+    }) {
         item.set("ContentType", content);
         return;
     }
@@ -368,6 +391,49 @@ fn content_type(root: &mut Element, extension: &str, content: &str) {
             &[("Extension", extension), ("ContentType", content)],
         )),
     );
+}
+
+/// Add a part-specific Override when an existing Default extension belongs to another type.
+fn content_type_override(root: &mut Element, part_name: &str, content: &str) {
+    if let Some(item) = root.elements_mut().find(|element| {
+        element.name.ends_with("Override") && element.attr("PartName") == Some(part_name)
+    }) {
+        item.set("ContentType", content);
+        return;
+    }
+    let name = root
+        .name
+        .rsplit_once(':')
+        .map(|(prefix, _)| format!("{prefix}:Override"))
+        .unwrap_or("Override".into());
+    root.push(Element::with_attrs(
+        &name,
+        &[("PartName", part_name), ("ContentType", content)],
+    ));
+}
+
+/// Remove unconverted MTLATEX hidden markers from footnote/endnote parts so they never leak.
+fn strip_note_markers(package: &mut Package) -> Result<()> {
+    for part in ["word/footnotes.xml", "word/endnotes.xml"] {
+        if !package.entries.contains_key(part) {
+            continue;
+        }
+        let mut root = package.xml(part)?;
+        let mut changed = false;
+        root.visit_mut(&mut |element| {
+            let before = element.children.len();
+            element.children.retain(|node| {
+                !matches!(node, Node::Element(child) if child.name == "w:r" && child.text().starts_with("MTLATEX:"))
+            });
+            if element.children.len() != before {
+                changed = true;
+            }
+        });
+        if changed {
+            package.set_xml(part, &root);
+        }
+    }
+    Ok(())
 }
 
 /// Recover exact preview dimensions from a valid Aldus placeable WMF header.

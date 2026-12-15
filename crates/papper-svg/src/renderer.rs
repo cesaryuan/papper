@@ -17,6 +17,8 @@ use std::{cell::RefCell, io::Cursor, path::Path, rc::Rc, sync::Arc};
 /// Decode canonical inline images while retaining errors across native callbacks.
 struct Images {
     local: LocalResourceProvider,
+    dpi: f64,
+    scale: f64,
     depth: usize,
     errors: Rc<RefCell<Option<String>>>,
 }
@@ -36,8 +38,8 @@ impl ResourceProvider for Images {
             match normalize_and_render(
                 Path::new("embedded.svg"),
                 bytes,
-                96.0,
-                1.0,
+                self.dpi,
+                self.scale,
                 None,
                 self.depth + 1,
                 self.errors.clone(),
@@ -190,8 +192,13 @@ fn normalize_and_render(
         "SVG rasterization exceeds 200 million pixels"
     );
     let canonical = tree.to_string(&usvg::WriteOptions::default());
+    let effective_scale = (f64::from(size.width()) / f64::from(tree.size().width()))
+        .max(f64::from(size.height()) / f64::from(tree.size().height()))
+        .max(1.0);
     let provider = Images {
         local: LocalResourceProvider::new(FontMgr::empty()),
+        dpi,
+        scale: effective_scale,
         depth,
         errors: errors.clone(),
     };
@@ -206,10 +213,18 @@ fn normalize_and_render(
             .context("Could not allocate SVG image buffer")?;
     let canvas = surface.canvas();
     canvas.clear(Color::TRANSPARENT);
-    canvas.scale((
-        size.width() as f32 / original.width() as f32,
-        size.height() as f32 / original.height() as f32,
-    ));
+    let (scale_x, scale_y) = if width.is_some() || (scale - 1.0).abs() > f64::EPSILON {
+        (
+            size.width() as f32 / tree.size().width(),
+            size.height() as f32 / tree.size().height(),
+        )
+    } else {
+        (
+            size.width() as f32 / original.width() as f32,
+            size.height() as f32 / original.height() as f32,
+        )
+    };
+    canvas.scale((scale_x, scale_y));
     dom.render(canvas);
     if let Some(error) = errors.borrow_mut().take() {
         bail!("{error}");

@@ -105,9 +105,9 @@ fn docx_pdf(source: &Path, identity: &Path, work: &Path) -> Result<PathBuf> {
             "soffice DOCX-to-PDF conversion failed: {}",
             String::from_utf8_lossy(&result.stderr)
         );
-        let generated = work
-            .join(source.file_stem().unwrap_or_default())
-            .with_extension("pdf");
+        let mut pdf_name = source.file_stem().unwrap_or_default().to_os_string();
+        pdf_name.push(".pdf");
+        let generated = work.join(pdf_name);
         anyhow::ensure!(
             generated.is_file(),
             "soffice conversion did not create PDF: {}",
@@ -227,10 +227,12 @@ fn layout_numbered(document: &Value) -> Vec<(usize, usize, String)> {
     {
         let mut lines = Vec::new();
         collect_lines(&value["layout"], &mut lines);
-        let numbers: Vec<_> = lines
+        let mut numbers: Vec<_> = lines
             .iter()
             .filter_map(|line| line.text.parse::<usize>().ok().map(|number| (number, line)))
             .collect();
+        // PDF coordinates increase bottom-to-top, so descending y is top-to-bottom.
+        numbers.sort_by(|(_, a), (_, b)| center(b).total_cmp(&center(a)));
         let body: Vec<_> = lines
             .iter()
             .filter(|line| line.text.parse::<usize>().is_err())
@@ -250,17 +252,36 @@ fn layout_numbered(document: &Value) -> Vec<(usize, usize, String)> {
                 groups.push(vec![line])
             }
         }
-        let body: Vec<_> = groups
-            .iter()
-            .filter_map(|group| {
-                group
+        let body: Vec<TextLine> = groups
+            .into_iter()
+            .filter(|group| !group.is_empty())
+            .map(|mut group| {
+                group.sort_by(|a, b| a.bbox[0].total_cmp(&b.bbox[0]));
+                let text = group
                     .iter()
-                    .max_by_key(|line| line.text.chars().count())
-                    .copied()
+                    .map(|line| line.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let mut bbox = group[0].bbox;
+                for line in &group[1..] {
+                    bbox[0] = bbox[0].min(line.bbox[0]);
+                    bbox[1] = bbox[1].min(line.bbox[1]);
+                    bbox[2] = bbox[2].max(line.bbox[2]);
+                    bbox[3] = bbox[3].max(line.bbox[3]);
+                }
+                TextLine { text, bbox }
             })
             .collect();
+        let mut page_previous = 0usize;
+        let restarts_at_one = numbers
+            .iter()
+            .find(|(_, line)| line.bbox[0] < left - 2.0)
+            .is_some_and(|(number, _)| *number == 1);
+        if page > 0 && restarts_at_one {
+            previous = 0;
+        }
         for (number, line) in numbers {
-            if line.bbox[0] >= left - 2.0 || number <= previous {
+            if line.bbox[0] >= left - 2.0 || number <= previous || number <= page_previous {
                 continue;
             }
             if let Some(text) = body
@@ -269,10 +290,15 @@ fn layout_numbered(document: &Value) -> Vec<(usize, usize, String)> {
                     (center(candidate) - center(line)).abs()
                         <= 3.0f64.max((line.bbox[3] - line.bbox[1]) * 0.75)
                 })
-                .max_by_key(|candidate| candidate.text.chars().count())
+                .min_by(|a, b| {
+                    (center(a) - center(line))
+                        .abs()
+                        .total_cmp(&(center(b) - center(line)).abs())
+                })
             {
                 numbered.push((number, page + 1, text.text.clone()));
                 previous = number;
+                page_previous = number;
             }
         }
     }
@@ -330,14 +356,14 @@ fn numbered_lines(path: &Path) -> Result<Vec<(usize, usize, String)>> {
                 .to_lowercase()
         })
         .unwrap_or_default();
+    let lines = layout_numbered(&document);
+    if !lines.is_empty() {
+        return Ok(lines);
+    }
     if source.contains("libreoffice") {
-        return Ok(layout_numbered(&document));
+        return Ok(lines);
     }
     if source.contains("microsoft") && source.contains("word") {
-        let lines = layout_numbered(&document);
-        if !lines.is_empty() {
-            return Ok(lines);
-        }
         eprintln!(
             "[WARN] Microsoft Word PDF layout matching found no numbered lines; falling back to text order"
         );

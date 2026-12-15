@@ -220,9 +220,7 @@ pub(super) fn apply_text_properties(
     }
     if let Some(value) = field(raw, "fontColor") {
         let [red, green, blue] = parse_font_color(value, &format!("{prefix}.fontColor"))?;
-        properties
-            .word("w:color")
-            .set("w:val", format!("{red:02X}{green:02X}{blue:02X}"));
+        set_color(properties, &format!("{red:02X}{green:02X}{blue:02X}"));
     }
     Ok(())
 }
@@ -264,16 +262,22 @@ pub(super) fn apply_paragraph_properties(
             indentation.attrs.remove(key);
         }
     }
-    for (side, attribute) in [("before", "w:before"), ("after", "w:after")] {
+    for (side, attribute, lines_attr, auto_attr) in [
+        ("before", "w:before", "w:beforeLines", "w:beforeAutospacing"),
+        ("after", "w:after", "w:afterLines", "w:afterAutospacing"),
+    ] {
         if let Some(value) = field(spacing, side) {
             let points = papper_core::style_values::parse_points(
                 value,
                 &format!("{prefix}.paragraphSpacing.{side}"),
             )?;
-            properties.word("w:spacing").set(
+            let node = properties.word("w:spacing");
+            node.set(
                 attribute,
                 layout_twips(LayoutLength::from_unit(points, "pt")),
             );
+            node.set(lines_attr, "0");
+            node.set(auto_attr, "0");
         }
     }
     if let Some(value) = field(raw, "lineSpacing") {
@@ -566,11 +570,11 @@ pub(crate) fn apply_reply_style(document: &mut Element, styles: &mut Element) {
         // exposes the UI alias "Caption", including in reviewer replies.
         if name == "caption" || name.contains("Caption") || name.contains("题注") {
             captions.push(style.attr("w:styleId").unwrap_or_default().to_owned());
-            style.word("w:rPr").word("w:color").set("w:val", "0000FF");
+            set_color(style.word("w:rPr"), "0000FF");
             set_bool(style.word("w:rPr"), "w:i", true);
         }
         if name == "Para Where" {
-            style.word("w:rPr").word("w:color").set("w:val", "0000FF");
+            set_color(style.word("w:rPr"), "0000FF");
         }
     }
     document.visit_mut(&mut |element| {
@@ -579,7 +583,7 @@ pub(crate) fn apply_reply_style(document: &mut Element, styles: &mut Element) {
                 .is_some_and(|name| captions.iter().any(|caption| caption == name))
         {
             for run in element.elements_mut().filter(|child| child.name == "w:r") {
-                run.word("w:rPr").word("w:color").set("w:val", "0000FF");
+                set_color(run.word("w:rPr"), "0000FF");
                 set_bool(run.word("w:rPr"), "w:i", true);
             }
         }
@@ -588,10 +592,19 @@ pub(crate) fn apply_reply_style(document: &mut Element, styles: &mut Element) {
         if element.name == "w:tbl" && !super::tables::is_equation(element) {
             element.visit_mut(&mut |child| {
                 if child.name == "w:r" {
-                    child.word("w:rPr").word("w:color").set("w:val", "0000FF");
+                    set_color(child.word("w:rPr"), "0000FF");
                     set_bool(child.word("w:rPr"), "w:i", true);
                 }
             });
         }
     });
+}
+
+/// Set an explicit RGB text color and clear theme color attributes that override w:val in Word.
+pub(super) fn set_color(rpr: &mut Element, hex: &str) {
+    let color = rpr.word("w:color");
+    color.set("w:val", hex);
+    for key in ["w:themeColor", "w:themeTint", "w:themeShade"] {
+        color.attrs.remove(key);
+    }
 }

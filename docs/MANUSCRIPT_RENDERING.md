@@ -15,8 +15,8 @@ the manuscript project. It announces `papper-docx-preview-v1` and its ephemeral
 loopback URL on stdout. Authenticated `POST /preview` accepts `source` and
 `source_text`, runs the same retained DOCX builder, and returns PDF bytes plus
 DOCX/PDF timing and worker-PID headers. The renderer is the crates.io release
-`docxide-pdf` 0.21.4, linked into `papper-server` with its CLI feature disabled.
-The visual test CLI has its own pin for the recorded baselines. Neither a
+`docxide-pdf` 0.23.0, linked into `papper-server` with its CLI feature disabled.
+The visual test CLI is pinned to the same release. Neither a
 separate Docxide executable nor arbitrary request-selected output paths are
 involved. The service owns its DOCX work file under the editor's temporary root;
 the extension owns revision-specific PDF files and removes crash leftovers after
