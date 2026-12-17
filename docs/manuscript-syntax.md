@@ -1112,8 +1112,30 @@ The inner product is $\braket{x}{y}$ and the matrix element is $\mel{x}{H}{y}$.
   for an identity matrix, `\bmqty{\zmat{2}{3}}` for a rectangular zero matrix,
   or `\mqty(\pmat{y})` for a Pauli matrix. Use integers from 1 to 255 for each dimension.
   Pauli indices are `0` (identity), `x`, `y`, `z` or `1`, `2`, `3`.
+- Use `\begin{gathered}a=b\\x+y=z\end{gathered}` to center each row.
+  Use a single column without `&`, position options or row tags. For a small
+  gap, `x\mspace{2mu}y` uses MathType's thin space (about 0.1 em).
+- Wrap Chinese labels and full-width punctuation in `\text{...}`, as in
+  `\text{概率（}x\text{）}`. The selected East Asian font must contain the glyphs.
+- `\vb{v}`, `\va{v}` and `\vu{v}` produce a bold vector, an arrow over a
+  bold vector and a hatted unit vector. The long names are `\vectorbold`,
+  `\vectorarrow` and `\vectorunit`. A star selects bold italic Latin letters,
+  as in `\vb*{v}`. Greek letters such as `\va*{\theta}` also work.
+  Use a letter or expression as the argument. Avoid empty accents and nested
+  font overrides such as `\vb{\mathcal{B}}`.
+- Write `\vb{a}\vdot\vb{b}` for a dot product or `\vb{a}\cross\vb{b}` for a
+  cross product. `\grad{f}`, `\divergence{\vb{F}}`, `\curl{\vb{F}}` and
+  `\laplacian{f}` give the gradient, divergence, curl and Laplacian.
+  Use `\divergence` explicitly because `\div` still means division.
+- `\tr(A)`, `\Tr[B]`, `\rank A`, `\erf(x)` and `\Res_{z=0}f(z)` use upright
+  operator names. Function aliases include `\sine`, `\arccosine`,
+  `\hyptangent`, `\logarithm` and `\exponential`. In `\asin[2](x)` the
+  bracketed value becomes a power on the function.
+- `\order{\frac{1}{x}}` produces a calligraphic O with scalable parentheses.
+  Use `\order*{x^2}` for fixed parentheses. Explicit sizes such as `\Bigg`
+  after `\order` are unsupported.
 
-Use unstarred forms of these physics commands.
+Use the unstarred forms of the other physics commands.
 
 These extensions apply to MathType objects in DOCX. Other output formats and
 the installed MathType TeX input box can accept different sets of commands.
