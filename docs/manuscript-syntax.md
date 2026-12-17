@@ -1068,6 +1068,9 @@ $$
 - `\argmax`, `\argmin`, `\operatorname*{maximize}` and
   `\operatornamewithlimits{argmax}` place scripts beside inline operators and above
   or below display operators. Use `\limits` or `\nolimits` to override the placement.
+- Use `$...$` for inline equations and `$$...$$` for display equations. Both styles
+  are preserved in the editable MathType formula. For a thin gap, use `$A\kern 1pt B$`.
+  Other `\kern` lengths are not supported as editable spacing.
 - `\textcolor` supports `black`, `red`, `green`, `blue` and `purple`. The previous
   color resumes at the end of the group.
 - For relation alignment in `aligned` or `split`, put one `&` per row immediately
