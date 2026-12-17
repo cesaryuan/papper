@@ -167,7 +167,7 @@ Choose `mathtypeConversionMethod` according to your environment:
 | `both` | Diagnose conversion differences on Windows with MathType installed; the document uses the `mathtype` result. |
 
 Both `rust` and `rust-sdk` support extra equation commands such as `\norm{x}`,
-`\argmin_x` and `\boxed{x+1}`. See the [equation examples](manuscript-syntax.md#equations)
+`\argmin_x`, `\boxed{x+1}`, `\braket{x}{y}`, `\pdv{f}{x}` and `\pmqty{\imat{3}}`. See the [equation examples](manuscript-syntax.md#equations)
 for supported forms. Choose `rust-sdk` when you need MathType itself to render
 these equations on Windows. The `mathtype` method relies on MathType's own TeX
 input. The `both` diagnostic compares that input with the compatible Rust mode.

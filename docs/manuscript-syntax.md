@@ -1071,7 +1071,46 @@ $$
 - `\textcolor` supports `black`, `red`, `green`, `blue` and `purple`. The previous
   color resumes at the end of the group.
 - For relation alignment in `aligned` or `split`, put one `&` per row immediately
-  before `=`, `<` or `>`. Omit position options and row tags.
+  before `=`, `<`, `>`, `\le`, `\leq`, `\ge`, `\geq`, `\ne`, `\neq` or `\approx`.
+  Omit position options and row tags. Use `\leq` and `\geq` for alignment,
+  since the explicitly slanted forms can leave the two rows misaligned.
+
+You can also use these forms in editable DOCX equations.
+
+```markdown
+$$
+\begin{aligned}
+Q &= \sum_{i=1}^{n}[x_i] \\
+D &= \pdv{f}{x}{y} \\
+M &= \mqty(a&b\\c&d)
+\end{aligned}
+$$
+
+The inner product is $\braket{x}{y}$ and the matrix element is $\mel{x}{H}{y}$.
+```
+
+- `\sum` and `\prod` accept square-bracketed operands. `\cfrac[c]{a}{bbb}`
+  centers the numerator. Left and right numerator alignment remain unsupported.
+- `\cancel[color=red]{x}`, `\bcancel[mathcolor=blue]{x}` and
+  `\xcancel[color=green]{x}` color both the stroke and its contents.
+  Use one named color with no background setting.
+- `\dd{x}` is a differential. `\dv{x}` gives a derivative operator, `\dv[n]{f}{x}`
+  an nth derivative, `\pdv{f}{x}{y}` a mixed second derivative, and `\fdv{F}{g}`
+  a functional derivative. The long forms `\differential`, `\derivative`,
+  `\partialderivative` and `\functionalderivative` also work.
+- `\bra{x}\ket{y}`, `\braket{x|y}` and `\braket{x}{y}` share one separator.
+  Use `\innerproduct{x}` for a state paired with itself. `\braket{x}` alone
+  is ambiguous. Use `\ketbra{x}{y}` for an outer product, `\ev{H}{x}` for
+  an expectation value, and `\matrixelement{x}{H}{y}` or `\braket{x|H|y}`
+  for a matrix element.
+- `\mqty{a&b\\c&d}` gives a plain matrix. Parentheses, square brackets or
+  vertical bars around the contents select the corresponding delimiters.
+  `\smqty` gives a small matrix. To fill an entire matrix, use `\pmqty{\imat{3}}`
+  for an identity matrix, `\bmqty{\zmat{2}{3}}` for a rectangular zero matrix,
+  or `\mqty(\pmat{y})` for a Pauli matrix. Use integers from 1 to 255 for each dimension.
+  Pauli indices are `0` (identity), `x`, `y`, `z` or `1`, `2`, `3`.
+
+Use unstarred forms of these physics commands.
 
 These extensions apply to MathType objects in DOCX. Other output formats and
 the installed MathType TeX input box can accept different sets of commands.
