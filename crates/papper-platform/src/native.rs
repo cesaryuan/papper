@@ -3,7 +3,8 @@
 use anyhow::{Context, Result};
 pub use latex2wmf::{FormulaStyle, MathFontSelection, SvgBackend, WmfPreview, WmfRenderOptions};
 pub use mathtype_rust::{
-    EquationPayload, TranslationStatus, is_translation_placeholder, trim_latex_whitespace,
+    ConversionProfile, EquationPayload, TranslationStatus, is_translation_placeholder,
+    trim_latex_whitespace,
 };
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
@@ -24,7 +25,21 @@ fn conversion_result<T>(operation: impl FnOnce() -> Result<T, String> + UnwindSa
 
 /// Generate owned OLE/MTEF artifacts without JSON envelopes or allocator-sharing FFI.
 pub fn encode_latex(latex: &str, preferences: Option<&Path>) -> Result<EquationPayload> {
-    conversion_result(|| mathtype_rust::encode_latex(latex, preferences))
+    encode_latex_with_profile(latex, preferences, ConversionProfile::MathTypeCompatible)
+}
+
+/// Select package mappings independently of the installed MathType comparison path.
+pub fn encode_latex_with_profile(
+    latex: &str,
+    preferences: Option<&Path>,
+    profile: ConversionProfile,
+) -> Result<EquationPayload> {
+    conversion_result(|| mathtype_rust::encode_latex_with_profile(latex, preferences, profile))
+}
+
+/// Recover the visible formula independently of the source retained for editing.
+pub fn structural_latex(mtef: &[u8]) -> Result<String> {
+    conversion_result(|| mathtype_rust::decode_mtef(mtef, mathtype_rust::DecodeMode::Structural))
 }
 
 /// Recover validated MTEF directly from a generated or cached OLE artifact.
@@ -51,6 +66,8 @@ fn preview_latex(latex: &str, backend: SvgBackend) -> Result<String> {
         &text[2..text.len() - 2]
     } else if text.starts_with('$') && text.ends_with('$') && text.len() >= 2 {
         &text[1..text.len() - 1]
+    } else if let Some(inner) = text.strip_prefix(r"\[").and_then(|s| s.strip_suffix(r"\]")) {
+        inner
     } else {
         text
     };
@@ -83,81 +100,6 @@ fn preview_latex(latex: &str, backend: SvgBackend) -> Result<String> {
             .into_owned();
     }
     Ok(format!("${preview}$"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Check actual preview widths so unsupported mspace cannot silently become a zero-width hint.
-    #[test]
-    fn typst_mspace_preserves_signed_width_and_source() -> Result<()> {
-        let options = WmfRenderOptions {
-            svg_backend: SvgBackend::Typst,
-            formula_style: FormulaStyle::Inline,
-            font_size_pt: 12.0,
-        };
-        let plain = render_wmf("xy", options, MathFontSelection::default())?;
-        for (mu, width) in [
-            ("18", 12.0),
-            ("2", 12.0 / 9.0),
-            ("-2.5", -12.0 * 2.5 / 18.0),
-        ] {
-            let latex = format!(r"x\mspace{{{mu}mu}}y");
-            let rendered = render_wmf(&latex, options, MathFontSelection::default())?;
-            assert!(
-                (rendered.width_pt - plain.width_pt - width).abs() < 0.51,
-                "math spacing must match mu width within Word's half-point rounding"
-            );
-            let encoded = encode_latex(&latex, None)?;
-            assert_eq!(ole_to_latex(&encoded.ole)?, latex);
-        }
-        Ok(())
-    }
-
-    /// Exercise public encoding and both preview backends after trailing source normalization.
-    #[test]
-    fn trailing_control_space_survives_encoding_and_rendering() -> Result<()> {
-        for latex in ["x\\ ", "$x\\ $", "$$x\\ $$", "  x\\   \r\n"] {
-            let encoded = encode_latex(latex, None)?;
-            assert_eq!(ole_to_latex(&encoded.ole)?, "x\\ ");
-            for backend in [SvgBackend::Typst, SvgBackend::Ratex] {
-                let rendered = render_wmf(
-                    latex,
-                    WmfRenderOptions {
-                        svg_backend: backend,
-                        ..Default::default()
-                    },
-                    MathFontSelection::default(),
-                )?;
-                assert!(!rendered.wmf.is_empty());
-            }
-        }
-        assert!(
-            encode_latex("x\\", None).is_err(),
-            "a genuinely dangling slash must still fail"
-        );
-        Ok(())
-    }
-
-    /// Imported DOCX equations must trust the MTEF tree when a TeX comment is stale.
-    #[test]
-    fn imported_ole_prefers_mtef_structure_over_stale_tex_comment() -> Result<()> {
-        let mut ole = encode_latex("E(t)", None)?.ole;
-        let marker = b"TeX Input Language\0";
-        let start = ole
-            .windows(marker.len())
-            .position(|window| window == marker)
-            .expect("encoded OLE should contain TeX Input Language record")
-            + marker.len();
-        assert_eq!(&ole[start..start + 4], b"E(t)");
-        // Simulate MathType leaving stale TeX metadata after visual editing.
-        ole[start..start + 4].copy_from_slice(b"a+bc");
-        assert_eq!(ole_to_latex(&ole)?, "a+bc");
-        let imported = decode_imported_ole(&ole)?;
-        assert_eq!(imported.trim_matches('$'), "E(t)");
-        Ok(())
-    }
 }
 
 /// Recover source TeX from OLE, then retain structural fallback for source-free equations.
@@ -335,4 +277,79 @@ pub fn decode_documents(documents: &[PathBuf]) -> Result<BTreeMap<String, Value>
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Check actual preview widths so unsupported mspace cannot silently become a zero-width hint.
+    #[test]
+    fn typst_mspace_preserves_signed_width_and_source() -> Result<()> {
+        let options = WmfRenderOptions {
+            svg_backend: SvgBackend::Typst,
+            formula_style: FormulaStyle::Inline,
+            font_size_pt: 12.0,
+        };
+        let plain = render_wmf("xy", options, MathFontSelection::default())?;
+        for (mu, width) in [
+            ("18", 12.0),
+            ("2", 12.0 / 9.0),
+            ("-2.5", -12.0 * 2.5 / 18.0),
+        ] {
+            let latex = format!(r"x\mspace{{{mu}mu}}y");
+            let rendered = render_wmf(&latex, options, MathFontSelection::default())?;
+            assert!(
+                (rendered.width_pt - plain.width_pt - width).abs() < 0.51,
+                "math spacing must match mu width within Word's half-point rounding"
+            );
+            let encoded = encode_latex(&latex, None)?;
+            assert_eq!(ole_to_latex(&encoded.ole)?, latex);
+        }
+        Ok(())
+    }
+
+    /// Exercise public encoding and both preview backends after trailing source normalization.
+    #[test]
+    fn trailing_control_space_survives_encoding_and_rendering() -> Result<()> {
+        for latex in ["x\\ ", "$x\\ $", "$$x\\ $$", "  x\\   \r\n"] {
+            let encoded = encode_latex(latex, None)?;
+            assert_eq!(ole_to_latex(&encoded.ole)?, "x\\ ");
+            for backend in [SvgBackend::Typst, SvgBackend::Ratex] {
+                let rendered = render_wmf(
+                    latex,
+                    WmfRenderOptions {
+                        svg_backend: backend,
+                        ..Default::default()
+                    },
+                    MathFontSelection::default(),
+                )?;
+                assert!(!rendered.wmf.is_empty());
+            }
+        }
+        assert!(
+            encode_latex("x\\", None).is_err(),
+            "a genuinely dangling slash must still fail"
+        );
+        Ok(())
+    }
+
+    /// Imported DOCX equations must trust the MTEF tree when a TeX comment is stale.
+    #[test]
+    fn imported_ole_prefers_mtef_structure_over_stale_tex_comment() -> Result<()> {
+        let mut ole = encode_latex("E(t)", None)?.ole;
+        let marker = b"TeX Input Language\0";
+        let start = ole
+            .windows(marker.len())
+            .position(|window| window == marker)
+            .expect("encoded OLE should contain TeX Input Language record")
+            + marker.len();
+        assert_eq!(&ole[start..start + 4], b"E(t)");
+        // Simulate MathType leaving stale TeX metadata after visual editing.
+        ole[start..start + 4].copy_from_slice(b"a+bc");
+        assert_eq!(ole_to_latex(&ole)?, "a+bc");
+        let imported = decode_imported_ole(&ole)?;
+        assert_eq!(imported.trim_matches('$'), "E(t)");
+        Ok(())
+    }
 }

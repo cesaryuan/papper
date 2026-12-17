@@ -7,7 +7,7 @@ use papper_core::metadata::{
 };
 use papper_core::resources::ResourcePaths;
 use papper_platform::native::{
-    self, FormulaStyle, MathFontSelection, SvgBackend, WmfRenderOptions,
+    self, ConversionProfile, FormulaStyle, MathFontSelection, SvgBackend, WmfRenderOptions,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -222,6 +222,15 @@ impl Generator {
         })
     }
 
+    /// Keep both sides of a diagnostic comparison on the original TeX Input conventions.
+    fn profile(&self, method: ConversionMethod) -> ConversionProfile {
+        if method == ConversionMethod::Mathtype || self.options.method == ConversionMethod::Both {
+            ConversionProfile::MathTypeCompatible
+        } else {
+            ConversionProfile::Enhanced
+        }
+    }
+
     /// Preserve reviewed TeX and artifacts only when the caller opts into persistent work.
     fn write_debug_parts(
         &self,
@@ -239,7 +248,8 @@ impl Generator {
             } else {
                 format!("eq_{index:03}")
             };
-        let payload = tex_payload(&binding.latex)?;
+        let profile = self.profile(method);
+        let payload = tex_payload(binding, profile)?;
         let metadata = serde_json::to_vec(&equation.metadata)?;
         for (suffix, bytes) in [
             ("tex", payload.as_bytes()),
@@ -300,7 +310,8 @@ impl Generator {
         method: ConversionMethod,
         prefs: Option<&Path>,
     ) -> Result<Equation> {
-        let payload = tex_payload(&binding.latex)?;
+        let profile = self.profile(method);
+        let payload = tex_payload(binding, profile)?;
         let native = method != ConversionMethod::Mathtype;
         let portable = method == ConversionMethod::Rust;
         // Retain the old cache identity: renaming the public option does not change MathType artifacts.
@@ -310,7 +321,7 @@ impl Generator {
             method.as_str()
         };
         let key = digest(&serde_json::to_vec(&json!({
-            "version": 2, "payload": payload, "font_size": binding.size,
+            "version": if profile == ConversionProfile::Enhanced { 3 } else { 2 }, "payload": payload, "font_size": binding.size,
             "prefs": prefs.map(digest_file).transpose()?.flatten(),
             "method": cache_method, "engine": if native { Some(native::EQUATION_ENGINE_FINGERPRINT) } else { None },
             "helper": if portable { &None } else { &self.helper_digest },
@@ -327,7 +338,7 @@ impl Generator {
         let equation = if method == ConversionMethod::Mathtype {
             self.sdk(index, &payload, None, prefs)?
         } else {
-            let parts = native::encode_latex(&payload, prefs)?;
+            let parts = encode_editable(&payload, prefs, profile)?;
             // A separately rendered WMF can look correct even when the editable body failed.
             ensure!(
                 parts.status != native::TranslationStatus::TranslationFailed,
@@ -338,8 +349,16 @@ impl Generator {
                 equation.ole = parts.ole;
                 equation
             } else {
+                // Portable renderers need standard equivalents for extra package commands.
+                let preview_tex = if !parts.extensions_used.is_empty()
+                    && parts.status == native::TranslationStatus::Native
+                {
+                    native::structural_latex(&parts.mtef)?
+                } else {
+                    payload
+                };
                 let preview = native::render_wmf(
-                    &payload,
+                    &preview_tex,
                     WmfRenderOptions {
                         svg_backend: match self.options.backend {
                             ConfigSvgBackend::Typst => SvgBackend::Typst,
@@ -558,10 +577,39 @@ fn validate(equation: &Equation) -> Result<()> {
     Ok(())
 }
 
-/// Normalize AMS aligned to the MathType-supported align and preserve existing math delimiters.
-fn tex_payload(raw: &str) -> Result<String> {
+/// Preserve the old grid when the enhanced single-relation layout would expose literal TeX.
+fn encode_editable(
+    payload: &str,
+    prefs: Option<&Path>,
+    profile: ConversionProfile,
+) -> Result<native::EquationPayload> {
+    let parts = native::encode_latex_with_profile(payload, prefs, profile)?;
+    if profile == ConversionProfile::Enhanced
+        && parts.status == native::TranslationStatus::ContainsRawText
+        && payload.contains("aligned")
+    {
+        let grid = align_grid(payload)?;
+        if grid != payload
+            && let Ok(alternative) = native::encode_latex_with_profile(&grid, prefs, profile)
+            && alternative.status == native::TranslationStatus::Native
+        {
+            return Ok(alternative);
+        }
+    }
+    Ok(parts)
+}
+
+/// MathType TeX Input uses align for general multi-column layouts.
+fn align_grid(raw: &str) -> Result<String> {
     let begin = regex::Regex::new(r"\\begin\s*\{\s*aligned\s*\}")?;
     let end = regex::Regex::new(r"\\end\s*\{\s*aligned\s*\}")?;
+    let text = begin.replace_all(raw, r"\begin{align}");
+    Ok(end.replace_all(&text, r"\end{align}").into_owned())
+}
+
+/// Preserve explicit delimiters and provide the manuscript style to enhanced operators.
+fn tex_payload(binding: &Binding, profile: ConversionProfile) -> Result<String> {
+    let raw = &binding.latex;
     // Bug-fix: MathType preserves input newlines in its TeX source record,
     // while Rust canonicalizes delimited math to CRLF. Give both the same bytes
     // so multiline equations cannot report a source-only MTEF difference.
@@ -569,10 +617,12 @@ fn tex_payload(raw: &str) -> Result<String> {
         .replace("\r\n", "\n")
         .replace('\r', "\n")
         .replace('\n', "\r\n");
-    let text = begin.replace_all(&canonical, r"\begin{align}");
-    let text = end.replace_all(&text, r"\end{align}");
+    let text = match profile {
+        ConversionProfile::MathTypeCompatible => align_grid(&canonical)?,
+        ConversionProfile::Enhanced => canonical,
+    };
     if text.starts_with('$') && text.ends_with('$') {
-        return Ok(text.into_owned());
+        return Ok(text);
     }
     if let Some(inner) = text
         .strip_prefix(r"\(")
@@ -585,6 +635,9 @@ fn tex_payload(raw: &str) -> Result<String> {
         .and_then(|text| text.strip_suffix(r"\]"))
     {
         return Ok(format!("$${}$$", native::trim_latex_whitespace(inner)));
+    }
+    if profile == ConversionProfile::Enhanced && binding.style == "display" {
+        return Ok(format!("$${text}$$"));
     }
     Ok(format!("${text}$"))
 }
@@ -679,6 +732,58 @@ fn capture(mut pipe: impl Read) -> Vec<u8> {
 mod tests {
     use super::*;
     use papper_core::metadata::PmtSettings;
+
+    /// A multi-column aligned formula should retain an editable grid when a pile cannot fit it.
+    #[test]
+    fn multi_column_alignment_keeps_every_cell() -> Result<()> {
+        let parts = encode_editable(
+            r"$\begin{aligned}a&=b&c&=d\\e&=f&g&=h\end{aligned}$",
+            None,
+            ConversionProfile::Enhanced,
+        )?;
+        assert_eq!(parts.status, native::TranslationStatus::Native);
+        assert!(native::structural_latex(&parts.mtef)?.contains(r"a&=b&c&=d\\e&=f&g&=h"));
+        Ok(())
+    }
+
+    /// A package command must produce a renderable preview and an editable object in each style.
+    #[test]
+    fn enhanced_operator_keeps_source_and_distinct_limit_positions() -> Result<()> {
+        let project = tempfile::tempdir()?;
+        let resources = ResourcePaths {
+            root: project.path().join("resources"),
+            pandoc: project.path().join("resources/pandoc"),
+            template: project.path().join("resources/template"),
+        };
+        let effective = EffectiveMetadata {
+            pmt_settings: PmtSettings::from_yaml_text(
+                "mathtypeConversionMethod: rust",
+                &project.path().join("style.yml"),
+            )?,
+            pandoc_metadata: Default::default(),
+            has_yaml_header: false,
+        };
+        let mut binding = Binding {
+            latex: r"\argmin_x \norm{x}_2".into(),
+            style: "inline".into(),
+            marker: Vec::new(),
+            math: Vec::new(),
+            size: None,
+        };
+        let mut generator = Generator::new(&resources, &effective, project.path(), None)?;
+        for style in ["inline", "display"] {
+            binding.style = style.into();
+            let equation = generator.generate(&binding, 0)?;
+            assert_eq!(native::ole_to_latex(&equation.ole)?, binding.latex);
+            let body = native::structural_latex(&native::mtef_from_ole(&equation.ole)?)?;
+            assert!(body.contains(r"\left\|x\right\|_2"));
+            assert_eq!(body.contains(r"\limits_x"), style == "display");
+            let cached = generator.generate(&binding, 0)?;
+            assert!(cached.cache_hit);
+            assert_eq!(cached.ole, equation.ole);
+        }
+        Ok(())
+    }
 
     /// Reject both new and cached failure bodies even when a valid preview is available.
     #[test]

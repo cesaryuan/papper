@@ -162,9 +162,16 @@ Choose `mathtypeConversionMethod` according to your environment:
 | --- | --- |
 | `rust` | The default, available across platforms without a MathType installation. |
 | `mathtype` | Use installed MathType on Windows for conversion. |
-| `rust-sdk` | Use the alternative Windows conversion path that also requires MathType. |
+| `rust-sdk` | Use Rust for the editable equation and installed MathType on Windows for its preview. |
 | `auto` | On Windows with MathType available, try `mathtype` and then fall back to `rust`; elsewhere, use `rust`. |
 | `both` | Diagnose conversion differences on Windows with MathType installed; the document uses the `mathtype` result. |
+
+Both `rust` and `rust-sdk` support extra equation commands such as `\norm{x}`,
+`\argmin_x` and `\boxed{x+1}`. See the [equation examples](manuscript-syntax.md#equations)
+for supported forms. Choose `rust-sdk` when you need MathType itself to render
+these equations on Windows. The `mathtype` method relies on MathType's own TeX
+input. The `both` diagnostic compares that input with the compatible Rust mode.
+With `auto`, the extra mappings apply when the Rust fallback runs.
 
 The experimental editor DOCX preview uses `rust` whenever MathType conversion is
 enabled, so formulas remain visible without a MathType installation. It keeps

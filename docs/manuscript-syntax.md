@@ -1047,6 +1047,35 @@ a translation failure for `$\cfrac[l]{a}{b}$`. If no selected converter succeeds
 Papper keeps that formula editable as a Word equation and continues converting
 the remaining formulas.
 
+With `mathtypeConversionMethod: rust` or `rust-sdk`, the following examples
+produce editable MathType delimiters, operator limits, colors and frames in DOCX.
+
+```markdown
+The distance is $\abs{x-y}$ and the norm is $\norm{x}_2$.
+
+$$
+\begin{aligned}
+u &= \argmin_x \norm{Ax-b}_2 \\
+v &= \boxed{\textcolor{blue}{x+1}}
+\end{aligned}
+$$
+```
+
+- Use `\qty(x)`, `\qty[x]`, `\qty{x}` or `\qty|x|` for scalable delimiters.
+  `\quantity` also works. This syntax does not format units such as `\qty{10}{kg}`.
+- `\comm{A}{B}` and `\acomm{A}{B}` produce `[A,B]` and `{A,B}`.
+  The longer forms `\commutator` and `\anticommutator` also work.
+- `\argmax`, `\argmin`, `\operatorname*{maximize}` and
+  `\operatornamewithlimits{argmax}` place scripts beside inline operators and above
+  or below display operators. Use `\limits` or `\nolimits` to override the placement.
+- `\textcolor` supports `black`, `red`, `green`, `blue` and `purple`. The previous
+  color resumes at the end of the group.
+- For relation alignment in `aligned` or `split`, put one `&` per row immediately
+  before `=`, `<` or `>`. Omit position options and row tags.
+
+These extensions apply to MathType objects in DOCX. Other output formats and
+the installed MathType TeX input box can accept different sets of commands.
+
 For MathType conversion settings and math font choices, see
 [`style-configuration.md`](style-configuration.md#mathtype-equations).
 

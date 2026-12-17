@@ -477,6 +477,19 @@ Conversion orchestration and caches are managed by
 | `auto` | Windows with MathType: try `mathtype`, then `rust`; otherwise use `rust`. |
 | `both` | Compare `rust` and `mathtype` MTEF streams extracted from OLE, warn on differences, and use `mathtype` output. |
 
+Rust conversion uses `ConversionProfile::Enhanced` for `rust`, `rust-sdk` and
+the Rust fallback of `auto`. It preserves `aligned` for single-relation rows.
+When a more complex layout would contain literal TeX, Papper retries the
+previous `align` grid and accepts it only if the entire result is native.
+The Rust side of `both` retains the compatible parser and the `align` rewrite.
+
+For fully native formulas with extra mappings, portable previews use structural
+LaTeX decoded from the generated MTEF. This gives both SVG renderers standard
+delimiters and operators. The OLE keeps the input source. For `rust-sdk` the
+helper receives the same MTEF bytes that go into the OLE. The
+[installed MathType check](../scripts/mathtype-rust/README.md#增强转换与本机验收)
+exercises the SDK with and without embedded TeX and inspects the resulting WMFs.
+
 The `both` comparison excludes WMF previews and JSON metadata. Runtime
 conversion does not build the .NET helper; Windows wheels contain its
 executable. Paths that use the SDK require Windows, MathType registration, and
@@ -510,9 +523,11 @@ incomplete or corrupt entries are regenerated, and failed conversions are not
 cached.
 
 All backends key normalized TeX input, effective equation font size, generated
-EQP preference file contents and the actual conversion method. `auto` and
-`both` use the selected backend's cache, rather than separate mode-wide caches.
-Additional inputs depend on the backend:
+EQP preference file contents and the actual conversion method. Enhanced Rust
+conversions use key version 3. The compatible Rust comparison and installed
+MathType retain key version 2. This isolates enhanced artifacts from `both`
+without changing the cache directory. The backend also determines the following
+inputs.
 
 | Backend | Additional cache inputs |
 | --- | --- |
