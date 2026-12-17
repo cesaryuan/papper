@@ -39,7 +39,15 @@ pub fn encode_latex_with_profile(
 
 /// Recover the visible formula independently of the source retained for editing.
 pub fn structural_latex(mtef: &[u8]) -> Result<String> {
-    conversion_result(|| mathtype_rust::decode_mtef(mtef, mathtype_rust::DecodeMode::Structural))
+    conversion_result(|| {
+        mathtype_rust::decode_mtef_report(
+            mtef,
+            mathtype_rust::DecodeMode::Structural,
+            mathtype_rust::LatexOutputProfile::Portable,
+        )
+        .map(|report| report.equation.latex)
+        .map_err(|err| err.to_string())
+    })
 }
 
 /// Recover validated MTEF directly from a generated or cached OLE artifact.
@@ -107,19 +115,38 @@ pub fn ole_to_latex(ole: &[u8]) -> Result<String> {
     conversion_result(|| mathtype_rust::decode_ole(ole, mathtype_rust::DecodeMode::Auto))
 }
 
-/// Prefer the MTEF structure when importing external Word equations, falling back to source text.
-/// MathType keeps stale "TeX Input Language" comments after visual edits, so the MTEF tree is authoritative.
-fn decode_imported_ole(ole: &[u8]) -> Result<String> {
-    conversion_result(|| mathtype_rust::decode_ole(ole, mathtype_rust::DecodeMode::StructuralFirst))
+/// A stale source comment must never replace a visibly edited Word equation.
+fn decode_imported_mtef(data: &[u8]) -> Result<String, String> {
+    let report = mathtype_rust::decode_mtef_report(
+        data,
+        mathtype_rust::DecodeMode::StructuralFirst,
+        mathtype_rust::LatexOutputProfile::Faithful,
+    )
+    .map_err(|err| err.to_string())?;
+    if let Some(d) = report.diagnostics.first() {
+        eprintln!(
+            "[WARN] MathType import {:?}, {:?} at byte {}: {} ({} diagnostics)",
+            report.fidelity,
+            d.issue,
+            d.offset,
+            d.detail,
+            report.diagnostics.len()
+        );
+    }
+    report.into_verified().map(|eq| eq.latex)
 }
 
-/// Prefer the MTEF structure inside standalone WMF comments, falling back to source text.
+/// Import visible OLE records or let the caller retain the preview.
+fn decode_imported_ole(ole: &[u8]) -> Result<String> {
+    conversion_result(|| decode_imported_mtef(&mathtype_rust::mtef_from_ole(ole)?))
+}
+
+/// Apply the same freshness policy to MTEF stored in WMF comments.
 fn decode_imported_wmf(wmf: &[u8]) -> Result<Option<String>> {
     conversion_result(|| {
         mathtype_rust::mtef_from_wmf(wmf)?
-            .map(|mtef| {
-                mathtype_rust::decode_mtef(&mtef, mathtype_rust::DecodeMode::StructuralFirst)
-            })
+            .as_deref()
+            .map(decode_imported_mtef)
             .transpose()
     })
 }
@@ -350,6 +377,17 @@ mod tests {
         assert_eq!(ole_to_latex(&ole)?, "a+bc");
         let imported = decode_imported_ole(&ole)?;
         assert_eq!(imported.trim_matches('$'), "E(t)");
+        Ok(())
+    }
+
+    /// The document importer must keep the original preview if only stale TeX remains readable.
+    #[test]
+    fn unknown_visual_edit_blocks_automatic_source_substitution() -> Result<()> {
+        let mut ole = encode_latex(r"\acute{x}+y", None)?.ole;
+        let pos = ole.windows(5).position(|v| v == [3, 0, 23, 32, 0]).unwrap();
+        ole[pos + 2] = 99;
+        assert_eq!(ole_to_latex(&ole)?, r"\acute{x}+y");
+        assert!(decode_imported_ole(&ole).is_err());
         Ok(())
     }
 }

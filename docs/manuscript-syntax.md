@@ -1071,8 +1071,17 @@ $$
 - Use `$...$` for inline equations and `$$...$$` for display equations. Both styles
   are preserved in the editable MathType formula. For a thin gap, use `$A\kern 1pt B$`.
   Other `\kern` lengths are not supported as editable spacing.
-- `\textcolor` supports `black`, `red`, `green`, `blue` and `purple`. The previous
-  color resumes at the end of the group.
+- `\textcolor` supports `black`, `red`, `green`, `blue` and `purple`. For custom
+  colors, use `\textcolor[rgb]{1,0.5,0}{x}` or `\textcolor[cmyk]{0,0.5,1,0}{x}`.
+  Each component ranges from 0 to 1 in steps of 0.001. The previous color
+  resumes at the end of the group.
+- Use `\begin{array}{|r|r|}\hline a&b\\\hline c&d\\\hline\end{array}` for a
+  right-aligned grid with solid borders. Use the same alignment for all columns
+  (`l`, `c` or `r`), a single `|` per vertical boundary and one `\hline` per
+  horizontal boundary. Mixed alignments and dashed rules may be lost.
+- `\mathtt{A}` selects a monospaced letter. Use `\underleftarrow{x}`,
+  `\underrightarrow{x}` or `\underleftrightarrow{x}` for arrows below a group.
+  Portable previews can show a shorter arrow than the editable equation.
 - For relation alignment in `aligned` or `split`, put one `&` per row immediately
   before `=`, `<`, `>`, `\le`, `\leq`, `\ge`, `\geq`, `\ne`, `\neq` or `\approx`.
   Omit position options and row tags. Use `\leq` and `\geq` for alignment,

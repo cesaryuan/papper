@@ -490,6 +490,13 @@ helper receives the same MTEF bytes that go into the OLE. The
 [installed MathType check](../scripts/mathtype-rust/README.md#增强转换与本机验收)
 exercises the SDK with and without embedded TeX and inspects the resulting WMFs.
 
+When importing Word equations, Papper decodes OLE and WMF with the same
+structure-first policy. A source comment can survive edits in MathType.
+If only an unverified comment remains, the equation map records a failed
+conversion so the original preview can be retained. Recoverable layout
+changes produce a warning with an offset into the MTEF stream. The preview
+renderer uses the portable LaTeX profile, while import uses the faithful profile.
+
 The `both` comparison excludes WMF previews and JSON metadata. Runtime
 conversion does not build the .NET helper; Windows wheels contain its
 executable. Paths that use the SDK require Windows, MathType registration, and
