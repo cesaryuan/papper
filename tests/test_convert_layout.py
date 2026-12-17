@@ -652,3 +652,40 @@ def test_convert_layout_retains_comprehensive_import_contract(
                       for path in (case / "snapshots-content/media").rglob("*") if path.is_file()}
     assert {path.relative_to(output).as_posix() for path in (output / "media").rglob("*")
             if path.is_file()} == expected_media
+
+
+def test_convert_resolves_custom_styleref_per_section_and_keeps_fldsimple(
+    tmp_path: Path, rust_executable: Path,
+) -> None:
+    """Resolve shared non-Heading STYLEREF headers per section and retain w:fldSimple text."""
+    document = Document()
+    style = document.styles.add_style("无编号章标题", WD_STYLE_TYPE.PARAGRAPH)
+    style.base_style = document.styles["Heading 1"]
+    document.add_paragraph("摘 要", style)
+    first_header = document.sections[0].header.paragraphs[0]
+    add_field(first_header, ' STYLEREF 无编号章标题 \\* MERGEFORMAT ', "目 录")
+    eq_line = document.add_paragraph("(")
+    add_field(eq_line, " STYLEREF 1 \\s ", "3", simple=True)
+    eq_line.add_run("-")
+    add_field(eq_line, " SEQ Equation \\* ARABIC \\s 1 ", "1", simple=True)
+    eq_line.add_run(")")
+
+    second = document.add_section(WD_SECTION_START.NEW_PAGE)
+    second.header.is_linked_to_previous = True
+    document.add_paragraph("Abstract", style)
+
+    third = document.add_section(WD_SECTION_START.NEW_PAGE)
+    third.header.is_linked_to_previous = True
+    document.add_paragraph("目 录", style)
+
+    source = tmp_path / "custom-headers.docx"
+    document.save(source)
+    output = tmp_path / "converted"
+    run_papper(rust_executable, tmp_path, "convert", str(source), "-o", str(output))
+    markdown = (output / "custom-headers.md").read_text(encoding="utf-8")
+    assert "(3-1)" in markdown
+    header_yaml = yaml.safe_load(markdown[4:].split("\n---\n", 1)[0])
+    assert header_yaml["papperSettings"]["docxHeader"]["content"] == "**摘 要**"
+    section_lines = [line for line in markdown.splitlines() if line.startswith('[]{t="sectionBreak"')]
+    assert any('headerDefault="**Abstract**"' in line for line in section_lines)
+    assert any('headerDefault="**目 录**"' in line for line in section_lines)

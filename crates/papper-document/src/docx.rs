@@ -96,6 +96,87 @@ pub fn finalize_docx(
     Ok(())
 }
 
+/// Identify auto-generated Word bibliography fields whose rendered list is exported to .bib.
+fn is_bibliography_field(instruction: &str) -> bool {
+    let mut tokens = instruction.split_whitespace();
+    let Some(first) = tokens.next() else {
+        return false;
+    };
+    if first.eq_ignore_ascii_case("BIBLIOGRAPHY") {
+        return true;
+    }
+    if first.eq_ignore_ascii_case("ADDIN") {
+        let Some(second) = tokens.next() else {
+            return false;
+        };
+        let upper = second.to_ascii_uppercase();
+        return upper.starts_with("ZOTERO_BIBL")
+            || upper.starts_with("EN.REFLIST")
+            || upper.starts_with("MENDEL_BIBL")
+            || upper == "CSL_BIBLIOGRAPHY"
+            || tokens.any(|token| token.eq_ignore_ascii_case("CSL_BIBLIOGRAPHY"));
+    }
+    false
+}
+
+/// Count authored alphanumeric and Han characters while skipping generated bibliography fields.
+fn count_authored_text(
+    node: roxmltree::Node<'_, '_>,
+    han: &regex::Regex,
+    field_stack: &mut Vec<(String, bool)>,
+    chinese: &mut u64,
+    total: &mut u64,
+) {
+    const WORD_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    if node.has_tag_name((WORD_NS, "fldSimple")) {
+        if node
+            .attribute((WORD_NS, "instr"))
+            .is_some_and(is_bibliography_field)
+        {
+            return;
+        }
+    } else if node.has_tag_name((WORD_NS, "fldChar")) {
+        match node.attribute((WORD_NS, "fldCharType")) {
+            Some("begin") => field_stack.push((String::new(), false)),
+            Some("separate") => {
+                if let Some((_, separated)) = field_stack.last_mut() {
+                    *separated = true;
+                }
+            }
+            Some("end") => {
+                field_stack.pop();
+            }
+            _ => {}
+        }
+        return;
+    } else if node.has_tag_name((WORD_NS, "instrText")) {
+        if let Some((instruction, false)) = field_stack.last_mut()
+            && let Some(text) = node.text()
+        {
+            instruction.push_str(text);
+        }
+        return;
+    } else if node.has_tag_name((WORD_NS, "t")) {
+        // Generated bibliography fields (Zotero/EndNote/Word) contain mostly English
+        // references that are exported to .bib rather than authored manuscript prose.
+        let in_bibliography = field_stack
+            .iter()
+            .any(|(instruction, separated)| *separated && is_bibliography_field(instruction));
+        if !in_bibliography {
+            let text = node.text().unwrap_or_default();
+            *total += text.chars().filter(|c| c.is_alphanumeric()).count() as u64;
+            *chinese += han
+                .find_iter(text)
+                .filter(|matched| matched.as_str().chars().all(char::is_alphanumeric))
+                .count() as u64;
+        }
+        return;
+    }
+    for child in node.children() {
+        count_authored_text(child, han, field_stack, chinese, total);
+    }
+}
+
 /// Measure Han characters among letters and numbers in DOCX body and note text.
 pub fn chinese_character_ratio(input: &Path) -> Result<f64> {
     use std::io::Read;
@@ -118,21 +199,14 @@ pub fn chinese_character_ratio(input: &Path) -> Result<f64> {
         part.read_to_string(&mut text)?;
         let document = roxmltree::Document::parse(&text)
             .with_context(|| format!("Cannot parse DOCX part {name}"))?;
-        for node in document.descendants().filter(|node| {
-            node.has_tag_name((
-                "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
-                "t",
-            ))
-        }) {
-            // Count authored text, not XML, Markdown attributes, or media paths;
-            // punctuation and whitespace must not dilute a Chinese manuscript.
-            let text = node.text().unwrap_or_default();
-            total += text.chars().filter(|c| c.is_alphanumeric()).count() as u64;
-            chinese += han
-                .find_iter(text)
-                .filter(|matched| matched.as_str().chars().all(char::is_alphanumeric))
-                .count() as u64;
-        }
+        let mut field_stack = Vec::new();
+        count_authored_text(
+            document.root_element(),
+            &han,
+            &mut field_stack,
+            &mut chinese,
+            &mut total,
+        );
     }
     // Empty and picture-only documents have no evidence of a Chinese language.
     Ok(if total == 0 {

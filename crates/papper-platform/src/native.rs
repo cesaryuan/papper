@@ -2,8 +2,9 @@
 
 use anyhow::{Context, Result};
 pub use latex2wmf::{FormulaStyle, MathFontSelection, SvgBackend, WmfPreview, WmfRenderOptions};
-pub use mathtype_rust::EquationPayload;
-pub use mathtype_rust::trim_latex_whitespace;
+pub use mathtype_rust::{
+    EquationPayload, TranslationStatus, is_translation_placeholder, trim_latex_whitespace,
+};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use std::collections::BTreeMap;
@@ -138,11 +139,47 @@ mod tests {
         );
         Ok(())
     }
+
+    /// Imported DOCX equations must trust the MTEF tree when a TeX comment is stale.
+    #[test]
+    fn imported_ole_prefers_mtef_structure_over_stale_tex_comment() -> Result<()> {
+        let mut ole = encode_latex("E(t)", None)?.ole;
+        let marker = b"TeX Input Language\0";
+        let start = ole
+            .windows(marker.len())
+            .position(|window| window == marker)
+            .expect("encoded OLE should contain TeX Input Language record")
+            + marker.len();
+        assert_eq!(&ole[start..start + 4], b"E(t)");
+        // Simulate MathType leaving stale TeX metadata after visual editing.
+        ole[start..start + 4].copy_from_slice(b"a+bc");
+        assert_eq!(ole_to_latex(&ole)?, "a+bc");
+        let imported = decode_imported_ole(&ole)?;
+        assert_eq!(imported.trim_matches('$'), "E(t)");
+        Ok(())
+    }
 }
 
 /// Recover source TeX from OLE, then retain structural fallback for source-free equations.
 pub fn ole_to_latex(ole: &[u8]) -> Result<String> {
     conversion_result(|| mathtype_rust::decode_ole(ole, mathtype_rust::DecodeMode::Auto))
+}
+
+/// Prefer the MTEF structure when importing external Word equations, falling back to source text.
+/// MathType keeps stale "TeX Input Language" comments after visual edits, so the MTEF tree is authoritative.
+fn decode_imported_ole(ole: &[u8]) -> Result<String> {
+    conversion_result(|| mathtype_rust::decode_ole(ole, mathtype_rust::DecodeMode::StructuralFirst))
+}
+
+/// Prefer the MTEF structure inside standalone WMF comments, falling back to source text.
+fn decode_imported_wmf(wmf: &[u8]) -> Result<Option<String>> {
+    conversion_result(|| {
+        mathtype_rust::mtef_from_wmf(wmf)?
+            .map(|mtef| {
+                mathtype_rust::decode_mtef(&mtef, mathtype_rust::DecodeMode::StructuralFirst)
+            })
+            .transpose()
+    })
 }
 
 /// Format small content digests used by cache keys and the Lua equation map.
@@ -254,7 +291,7 @@ pub fn decode_documents(documents: &[PathBuf]) -> Result<BTreeMap<String, Value>
             if result.contains_key(&key) {
                 continue;
             }
-            let value = match ole_to_latex(&ole) {
+            let value = match decode_imported_ole(&ole) {
                 Ok(latex) => json!(latex),
                 Err(error) => {
                     eprintln!(
@@ -282,11 +319,7 @@ pub fn decode_documents(documents: &[PathBuf]) -> Result<BTreeMap<String, Value>
             if result.contains_key(&key) {
                 continue;
             }
-            let decoded = conversion_result(|| {
-                mathtype_rust::mtef_from_wmf(&wmf)?
-                    .map(|mtef| mathtype_rust::decode_mtef(&mtef, mathtype_rust::DecodeMode::Auto))
-                    .transpose()
-            });
+            let decoded = decode_imported_wmf(&wmf);
             let value = match decoded {
                 Ok(Some(latex)) => json!(latex),
                 Ok(None) => continue,

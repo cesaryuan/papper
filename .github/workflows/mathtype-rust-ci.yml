@@ -24,10 +24,9 @@ on:
 env:
   # The checked-in MathType truth corpus was produced on Chinese Windows.
   # GBK lets every runner decode those source records. Windows best-fit behavior
-  # is host-specific, so portable CI renders every sample but leaves strict byte
-  # parity to the matching Chinese-Windows acceptance environment.
+  # is host-specific, so compare all ASCII inputs byte-for-byte on every OS.
   MATHTYPE_RUST_SOURCE_ENCODING: gbk
-  MATHTYPE_RUST_SKIP_REFERENCE_BYTES: "1"
+  MATHTYPE_RUST_ASCII_REFERENCE_ONLY: "1"
 
 defaults:
   run:
@@ -62,7 +61,10 @@ jobs:
         run: rustup toolchain install 1.92.0 --profile minimal
 
       - name: Check minimum supported Rust
-        run: cargo +1.92.0 check --all-targets
+        run: cargo +1.92.0 check --locked --all-targets
+
+      - name: Check the standalone codec
+        run: cargo check --locked --lib --no-default-features
 
       - name: Check formatting
         run: cargo fmt -- --check
@@ -95,32 +97,8 @@ jobs:
             url."https://x-access-token:${PRIVATE_SUBMODULES_TOKEN}@github.com/cesaryuan/latex2wmf".insteadOf \
             "https://github.com/cesaryuan/latex2wmf"
 
-      # Visual reverse-conversion tests require ImageMagick outside Cargo.
-      - name: Install ImageMagick on Linux
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes imagemagick librsvg2-bin
-
-      - name: Install ImageMagick on macOS
-        if: runner.os == 'macOS'
-        run: brew install imagemagick librsvg
-
-      - name: Verify ImageMagick tools
-        shell: bash
-        run: |
-          # Ubuntu can provide version 6; Windows must use version 7's magick
-          # because its built-in convert.exe is unrelated to ImageMagick.
-          if [[ "$RUNNER_OS" != "Windows" ]] && ! command -v magick >/dev/null 2>&1; then
-            convert -version
-            identify -version
-            compare -version
-          else
-            magick -version
-          fi
-
       - name: Run complete Rust test suite
-        run: cargo test -- --show-output
+        run: cargo test --locked --all-features -- --show-output
 
       - name: Smoke test CLI help
         run: cargo run -- --help

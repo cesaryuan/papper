@@ -90,6 +90,47 @@ def test_convert_preserves_heading_numbering_choices(tmp_path: Path, rust_execut
         assert ".unnumbered" in line
 
 
+def test_remove_toc_anchors_unwraps_nested_heading_toc_links(tmp_path: Path) -> None:
+    """Nested heading TOC links [Title [I](#slug)](#slug) unwrap while single links remain."""
+    pandoc = native_pandoc_executable()
+    assert pandoc is not None
+    # Build AST directly via Pandoc JSON since Markdown cannot express nested links.
+    ast = {
+        "pandoc-api-version": [1, 23, 1],
+        "meta": {},
+        "blocks": [
+            {
+                "t": "Para",
+                "c": [{
+                    "t": "Link",
+                    "c": [
+                        ["", [], []],
+                        [
+                            {"t": "Str", "c": "摘"}, {"t": "Space"}, {"t": "Str", "c": "要"}, {"t": "Space"},
+                            {"t": "Link", "c": [["", [], []], [{"t": "Str", "c": "I"}], ["#摘-要", ""]]},
+                        ],
+                        ["#摘-要", ""],
+                    ],
+                }],
+            },
+            {
+                "t": "Para",
+                "c": [{
+                    "t": "Link",
+                    "c": [["", [], []], [{"t": "Str", "c": "看摘要"}], ["#摘-要", ""]],
+                }],
+            },
+        ],
+    }
+    result = subprocess.run(
+        [str(pandoc), "--from=json", "--to=markdown", "--wrap=none",
+         "--lua-filter", str(ROOT / "pandoc/filters/convert/remove_toc_anchors.lua")],
+        input=json.dumps(ast), cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["摘 要 I", "", "[看摘要](#摘-要)"]
+
+
 @pytest.mark.parametrize(("case", "filter_name"), [
     ("toc_cleanup", "remove_toc_anchors"),
     ("inline_images", "extract_inline_images"),

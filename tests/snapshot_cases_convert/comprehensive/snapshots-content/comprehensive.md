@@ -1,6 +1,7 @@
 ---
+csl: "comprehensive.csl"
+zotero-style-id: "http://www.zotero.org/styles/elsevier-vancouver-nodoi"
 bibliography: comprehensive.bib
-csl: comprehensive.csl
 numberSections: false
 papperSettings:
   docxPageMargins:
@@ -9,7 +10,6 @@ papperSettings:
     right: 90.0pt
     top: 72.0pt
   docxShowLineNumbers: false
-zotero-style-id: "http://www.zotero.org/styles/elsevier-vancouver-nodoi"
 ---
 
 # Comprehensive DOCX import {#comprehensive-docx-import .unnumbered}
@@ -32,13 +32,16 @@ $$\sqrt{b^2-4ac}$$ {#eq:_Ref241620691}
 
 对题注的引用[@fig:_Ref241621754]
 
-![ 打我的d打我的](media/image5.png){#fig:_Ref241623370 width="1.8438in" height="0.59375in"}
+![Figure 1 打我的d打我的](media/image5.png){#fig:_Ref241623370 width="1.8438in" height="0.59375in"}
 
 对题注的引用[@fig:_Ref241623370]
 
 参考文献：
 
 如[@longRegionawareNeuralRadiance2026]所见
+
+::: {#refs}
+:::
 
 # Word content {#word-content .unnumbered}
 

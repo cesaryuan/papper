@@ -119,6 +119,52 @@ def test_convert_includes_notes_in_language_detection(
     assert "[^1]: " + note_text in body
 
 
+def test_convert_ignores_zotero_bibliography_in_chinese_ratio(
+    tmp_path: Path, rust_executable: Path,
+) -> None:
+    """Generated English bibliography fields must not dilute Chinese language detection."""
+    import yaml
+    from docx import Document
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    source = tmp_path / "thesis.docx"
+    document = Document()
+    document.add_paragraph("中文论文正文内容" * 10)
+    bib = document.add_paragraph()
+    for kind, text in [
+        ("begin", None),
+        ("instr", ' ADDIN ZOTERO_BIBL {"uncited":[]} CSL_BIBLIOGRAPHY '),
+        ("separate", None),
+        ("text", "English journal reference title repeated " * 20),
+        ("end", None),
+    ]:
+        run = bib.add_run()
+        if kind in ("begin", "separate", "end"):
+            fld = OxmlElement("w:fldChar")
+            fld.set(qn("w:fldCharType"), kind)
+            run._r.append(fld)
+        elif kind == "instr":
+            instr = OxmlElement("w:instrText")
+            instr.text = text
+            run._r.append(instr)
+        else:
+            run.text = text
+    document.add_paragraph("致谢")
+    document.save(source)
+    output = tmp_path / "converted"
+    result = subprocess.run(
+        [str(rust_executable), "convert", str(source), "-o", str(output), "--offline"], cwd=tmp_path,
+        env={**os.environ, "PAPPER_RESOURCE_ROOT": str(ROOT), "PAPPER_HOME": str(tmp_path / "home")},
+        capture_output=True, text=True, encoding="utf-8", timeout=90,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    markdown = (output / "thesis.md").read_text(encoding="utf-8")
+    header, body = markdown[4:].split("\n---\n", 1)
+    assert yaml.safe_load(header)["lang"] == "zh-CN"
+    assert "::: {#refs}\n:::" in body
+
+
 def png_chunk(kind: bytes, data: bytes) -> bytes:
     """Encode a PNG chunk with its length and CRC, without ancillary metadata."""
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))

@@ -1041,6 +1041,12 @@ Markdown unchanged. Supported wrappers are `\mathbf`, `\mathcal`, `\mathbb`,
 Operands with extra terms or scripts outside the style wrapper, such as
 `\hat{\mathbf{x}+y}` or `\hat{\mathbf{x}_i}`, keep their original scope.
 
+In a DOCX build with MathType enabled, a formula can preview correctly even
+when MathType cannot translate it. For example, the Rust converter reports
+a translation failure for `$\cfrac[l]{a}{b}$`. If no selected converter succeeds,
+Papper keeps that formula editable as a Word equation and continues converting
+the remaining formulas.
+
 For MathType conversion settings and math font choices, see
 [`style-configuration.md`](style-configuration.md#mathtype-equations).
 

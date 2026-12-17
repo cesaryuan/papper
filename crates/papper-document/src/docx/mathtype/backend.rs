@@ -321,15 +321,18 @@ impl Generator {
             "calligraphic_font_digest": if portable && self.options.backend == ConfigSvgBackend::Typst { &self.calligraphic_font_digest } else { &None },
         }))?);
         let folder = self.cache.join(&key[..2]).join(&key);
-        if let Ok(mut equation) = restore(&folder) {
-            validate(&equation)?;
-            equation.cache_hit = true;
+        if let Ok(equation) = restore(&folder) {
             return Ok(equation);
         }
         let equation = if method == ConversionMethod::Mathtype {
             self.sdk(index, &payload, None, prefs)?
         } else {
             let parts = native::encode_latex(&payload, prefs)?;
+            // A separately rendered WMF can look correct even when the editable body failed.
+            ensure!(
+                parts.status != native::TranslationStatus::TranslationFailed,
+                "MathType translation failed for equation {index}"
+            );
             if method == ConversionMethod::RustSdk {
                 let mut equation = self.sdk(index, &payload, Some(&parts.mtef), prefs)?;
                 equation.ole = parts.ole;
@@ -517,6 +520,12 @@ fn validate(equation: &Equation) -> Result<()> {
             && equation.ole.windows(4).any(|bytes| bytes == b"DSMT"),
         "Generated OLE lacks the MathType compound payload"
     );
+    // SDK results and previously cached objects have no in-memory encoder status.
+    let mtef = native::mtef_from_ole(&equation.ole)?;
+    ensure!(
+        !native::is_translation_placeholder(&mtef),
+        "MathType translation failed in the embedded equation"
+    );
     wmf_size(&equation.wmf)?;
     ensure!(
         equation.metadata.is_object(),
@@ -670,6 +679,45 @@ fn capture(mut pipe: impl Read) -> Vec<u8> {
 mod tests {
     use super::*;
     use papper_core::metadata::PmtSettings;
+
+    /// Reject both new and cached failure bodies even when a valid preview is available.
+    #[test]
+    fn translation_failure_cannot_be_published_as_an_equation() -> Result<()> {
+        let project = tempfile::tempdir()?;
+        let resources = ResourcePaths {
+            root: project.path().join("resources"),
+            pandoc: project.path().join("resources/pandoc"),
+            template: project.path().join("resources/template"),
+        };
+        let effective = EffectiveMetadata {
+            pmt_settings: PmtSettings::from_yaml_text(
+                "mathtypeConversionMethod: rust",
+                &project.path().join("style.yml"),
+            )?,
+            pandoc_metadata: Default::default(),
+            has_yaml_header: false,
+        };
+        let mut binding = Binding {
+            latex: r"\cfrac[l]{a}{b}".into(),
+            style: "inline".into(),
+            marker: Vec::new(),
+            math: Vec::new(),
+            size: None,
+        };
+        let mut generator = Generator::new(&resources, &effective, project.path(), None)?;
+        let error = generator
+            .generate(&binding, 0)
+            .err()
+            .context("expected failure")?;
+        assert!(error.to_string().contains("translation failed"));
+        assert!(!generator.cache.exists());
+        let failed = native::encode_latex(&binding.latex, None)?;
+        binding.latex = "x+y".into();
+        let mut cached = generator.generate(&binding, 0)?;
+        cached.ole = failed.ole;
+        assert!(validate(&cached).is_err());
+        Ok(())
+    }
 
     /// Reuse pre-rename cache artifacts through both new and old configuration names without a helper.
     #[test]

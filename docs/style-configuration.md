@@ -152,7 +152,9 @@ methods, preview renderers, and math fonts.
 Set `mathtype: true` at the top level of `style.yml` to generate editable
 MathType equations in DOCX. Set it to `false` to keep native Word equations.
 If the conversion environment is unavailable, the build keeps native Word
-equations and reports the fallback.
+equations and reports the fallback. If MathType returns a translation failure
+message for an individual formula and no selected converter succeeds, Papper
+keeps that formula as a native Word equation, even if a preview is available.
 
 Choose `mathtypeConversionMethod` according to your environment:
 

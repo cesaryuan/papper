@@ -40,9 +40,27 @@ function Span(span)
   return span
 end
 
+--- Detect a Word TOC hyperlink wrapping a PAGEREF link to the same resolved anchor.
+local function has_matching_inner_link(inlines, target)
+  local found = false
+  pandoc.Span(inlines):walk({ Link = function(inner)
+    if inner.target == target then found = true end
+  end })
+  return found
+end
+
 --- Unwrap nested TOC navigation links without losing their text or page numbers.
 function Link(link)
   if link.target:match('^#_Toc') then return link.content end
+  -- Pandoc resolves _Toc heading bookmarks to heading slugs (e.g. #abstract),
+  -- leaving invalid nested Markdown links [Title [I](#abstract)](#abstract).
+  if link.target:sub(1, 1) == '#' and has_matching_inner_link(link.content, link.target) then
+    local target = link.target
+    local unwrapped = pandoc.Span(link.content):walk({ Link = function(inner)
+      if inner.target == target then return inner.content end
+    end })
+    return unwrapped.content
+  end
   return clear_anchor(link)
 end
 

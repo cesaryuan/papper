@@ -2212,9 +2212,6 @@ name = "mathtype-rust"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
- "latex2wmf",
- "serde",
- "serde_json",
 ]
 
 [[package]]

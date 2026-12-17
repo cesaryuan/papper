@@ -53,7 +53,7 @@ end
 
 --- Replace supported fields while retaining surrounding Word runs and typography.
 function fields.prepare(root, format, all_fields, marker, recover_ref, recover_style_ref)
-  local stack, sensitive = {}, false
+  local stack, sensitive, unwrapped = {}, false, false
   --- Preserve numbered heading REF semantics before Pandoc reads the cached text.
   local function replacement(record)
     local reference = (recover_ref and recover_ref(record)) or (recover_style_ref and recover_style_ref(record))
@@ -65,9 +65,21 @@ function fields.prepare(root, format, all_fields, marker, recover_ref, recover_s
   local function scan(node)
     node._layout_owner = stack[#stack]
     if xml.is(node, 'fldSimple') then
-      local record = {instruction=xml.attr(node, 'instr') or '', result=xml.text(node)}
+      local instruction = xml.attr(node, 'instr') or ''
+      local record = {instruction=instruction, result=xml.text(node)}
       node._layout_fragment, node._layout_sensitive = replacement(record)
       sensitive = sensitive or node._layout_sensitive or false
+      if not node._layout_fragment then
+        -- Pandoc's DOCX reader ignores w:fldSimple (except HYPERLINK), losing
+        -- cached text such as STYLEREF/SEQ equation numbers. Unwrap unreplaced
+        -- non-hyperlink simple fields into their cached runs.
+        local command = instruction:match('^%s*(%a+)')
+        if not command or command:upper() ~= 'HYPERLINK' then
+          node._layout_unwrap = true
+          unwrapped = true
+        end
+        for _, child in ipairs(node.children) do if type(child) == 'table' then scan(child) end end
+      end
       return
     end
     if xml.is(node, 'fldChar') then
@@ -114,14 +126,21 @@ function fields.prepare(root, format, all_fields, marker, recover_ref, recover_s
     if owner and not xml.is(node, 'r') and not xml.is(node, 'p') and not xml.is(node, 'hyperlink') then return nil end
     local children = {}
     for _, child in ipairs(node.children) do
-      local value = child
-      if type(child) == 'table' then value = rewrite(child) end
-      if value then children[#children + 1] = value end
+      if type(child) == 'table' and child._layout_unwrap and not replaced(child._layout_owner) then
+        local flattened = rewrite(child)
+        if flattened then
+          for _, item in ipairs(flattened.children) do children[#children + 1] = item end
+        end
+      else
+        local value = child
+        if type(child) == 'table' then value = rewrite(child) end
+        if value then children[#children + 1] = value end
+      end
     end
     node.children = children
     return node
   end
-  return rewrite(root), sensitive
+  return rewrite(root), sensitive, unwrapped
 end
 
 return fields

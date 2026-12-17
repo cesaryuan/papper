@@ -38,14 +38,19 @@ local function relationships(part, entries)
   return result
 end
 
---- Index Word styles for inherited alignment and paragraph page-break properties.
+--- Index Word styles for inherited alignment, paragraph page-break properties, and display names.
 local function styles_from(source)
-  local result = {}
+  local result = {names={}}
   if not source then return result end
   local root = xml.parse(source)
   for _, style in ipairs(root.children) do
     if xml.is(style, 'style') then
-      result[xml.attr(style, 'styleId')] = style
+      local id = xml.attr(style, 'styleId')
+      result[id] = style
+      local name_node = xml.child(style, 'name')
+      if id and name_node and xml.attr(name_node, 'val') then
+        result.names[id] = xml.attr(name_node, 'val')
+      end
       if xml.attr(style, 'type') == 'paragraph'
         and ({['1']=true, ['true']=true, on=true})[xml.attr(style, 'default') or ''] then
         result.default = style
@@ -54,6 +59,73 @@ local function styles_from(source)
   end
   result.defaults = xml.child(xml.child(xml.child(root, 'docDefaults'), 'pPrDefault'), 'pPr')
   return result
+end
+
+--- Index non-empty paragraph text per section by style name/ID for non-Heading STYLEREF fallback.
+local function collect_section_style_texts(body, sections, styles)
+  local current_last = {}
+  local section_styles = {}
+  local section_index = 1
+  for i = 1, #sections do
+    section_styles[i] = {own={}, inherited={}}
+  end
+  for index, node in ipairs(body.children) do
+    while section_index < #sections and index > sections[section_index].ending do
+      section_index = section_index + 1
+    end
+    if xml.is(node, 'p') then
+      local style_node = xml.child(xml.child(node, 'pPr'), 'pStyle')
+      local style_id = style_node and xml.attr(style_node, 'val')
+      if style_id then
+        local text = xml.text(node):match('^%s*(.-)%s*$')
+        if text ~= '' then
+          local own = section_styles[section_index].own
+          local id_key = style_id:lower()
+          if not own[id_key] then own[id_key] = text end
+          current_last[id_key] = text
+          local style_name = styles.names[style_id]
+          if style_name then
+            local name_key = style_name:lower()
+            if not own[name_key] then own[name_key] = text end
+            current_last[name_key] = text
+          end
+        end
+      end
+    end
+    if index == sections[section_index].ending then
+      for key, value in pairs(current_last) do
+        section_styles[section_index].inherited[key] = value
+      end
+    end
+  end
+  return section_styles
+end
+
+--- Detect whether a body paragraph starts a Zotero/CSL bibliography field stripped by docx+citations.
+local function starts_zotero_bibliography(node)
+  if not xml.is(node, 'p') then return false end
+  local stack = {}
+  local found = false
+  xml.walk(node, function(child)
+    if found then return end
+    if xml.is(child, 'fldChar') then
+      local kind = xml.attr(child, 'fldCharType')
+      if kind == 'begin' then
+        stack[#stack + 1] = {instruction='', separated=false}
+      elseif kind == 'separate' and stack[#stack] then
+        stack[#stack].separated = true
+      elseif kind == 'end' and stack[#stack] then
+        table.remove(stack)
+      end
+    elseif xml.is(child, 'instrText') and stack[#stack] and not stack[#stack].separated then
+      stack[#stack].instruction = stack[#stack].instruction .. xml.decode(table.concat(child.children))
+      local upper = stack[#stack].instruction:upper()
+      if upper:find('ZOTERO_BIBL', 1, true) or upper:find('CSL_BIBLIOGRAPHY', 1, true) then
+        found = true
+      end
+    end
+  end)
+  return found
 end
 
 --- Resolve a paragraph property through its style ancestry and document defaults.
@@ -223,6 +295,7 @@ local function recover_markers(document, prefix, records)
   local function paragraph(para)
     local token = pandoc.utils.stringify(para)
     if records[token] and records[token].section then return pandoc.RawBlock('markdown', token) end
+    if records[token] and records[token].refs then return pandoc.Div({}, pandoc.Attr('refs')) end
     return para
   end
   return document:walk({Para=paragraph, Plain=paragraph})
@@ -258,6 +331,7 @@ function Pandoc(document)
     sections[1].figureWidth = nil
   end
   local styles = styles_from(entries['word/styles.xml'])
+  local section_styles = collect_section_style_texts(body, sections, styles)
   import_page_settings(document.meta, sections)
   local numbered = outline.import(document.meta, body, entries['word/numbering.xml'], function(paragraph, name)
     return property(paragraph, name, styles)
@@ -284,37 +358,36 @@ function Pandoc(document)
   local settings = entries['word/settings.xml'] and xml.parse(entries['word/settings.xml'])
   local even = settings and xml.enabled(xml.child(settings, 'evenAndOddHeaders')) or false
   local manifest = {records=records, sections=sections, stories={}, globals={}}
-  local appended, inherited, cache = {}, {header={}, footer={}}, {}
+  local appended, inherited, cache, style_targets = {}, {header={}, footer={}}, {}, {}
   local document_rels = xml.parse(assert(entries['word/_rels/document.xml.rels'], 'DOCX relationships are missing'))
   local relation_serial = 0
   local had_story = false
 
-  --- Preserve portable STYLEREF fields; use cached text if the target cannot be rebuilt.
-  local function recover_style_ref(record)
-    local command, argument = record.instruction:match('^%s*(%a+)%s+(.+)$')
-    if not command or command:upper() ~= 'STYLEREF' then return end
-    local target, switches = argument:match('^"([^"]+)"(.*)$')
-    if not target then target, switches = argument:match('^(%S+)(.*)$') end
-    local level = target and (target:match('^[1-9]$') or target:lower():match('^heading%s+([1-9])$'))
-    local needs_number = switches and switches:match('\\[nrwNRW]%f[%W]')
-    if level and (not needs_number or numbered) then
-      -- A numeric style identifier resolves in Word regardless of its display language.
-      record.instruction = 'STYLEREF ' .. level .. switches
-      if needs_number then document.meta.papperSettings.docxNativeCrossref = true end
-      return
-    end
-    -- Convert does not import arbitrary Word styles, so their STYLEREF targets
-    -- would disappear on rebuild and Word would replace the cached title with an error.
-    return pandoc.write(pandoc.Pandoc({pandoc.Para {pandoc.Str(record.result)}}),
-      'markdown', {wrap_text='none'}):gsub('\n+$', '')
+  --- Resolve a non-Heading STYLEREF target in a section, inheriting from earlier sections like Word.
+  local function resolve_section_style(section_index, key)
+    if section_styles[section_index].own[key] then return section_styles[section_index].own[key] end
+    if section_index > 1 then return section_styles[section_index - 1].inherited[key] end
+    return nil
   end
 
-  --- Import one page story once per numbering format and remap its resource relationships.
-  local function import_story(part, format)
+  --- Build a stable cache suffix for the resolved non-Heading STYLEREF values in a section.
+  local function style_signature(section_index, targets)
+    local parts = {}
+    for _, key in ipairs(targets) do
+      parts[#parts + 1] = key .. '=' .. (resolve_section_style(section_index, key) or '')
+    end
+    return table.concat(parts, '\0')
+  end
+
+  --- Import one page story once per numbering format and resolved style text, remapping relationships.
+  local function import_story(part, format, section_index)
     if not part then return false end
     if cache[part] then return cache[part] end
-    local key = part .. ':' .. format
-    if cache[key] then return cache[key] end
+    local known_targets = style_targets[part]
+    local pre_key = known_targets
+      and (part .. ':' .. format .. ':' .. style_signature(section_index, known_targets))
+      or (part .. ':' .. format)
+    if cache[pre_key] then return cache[pre_key] end
     local story = xml.parse(entries[part])
     local base_alignment = 'left'
     for _, child in ipairs(story.children) do
@@ -343,10 +416,46 @@ function Pandoc(document)
         if attr_prefix and node.ns[attr_prefix] == R and mapped[value] then xml.set(node, name, mapped[value]) end
       end
     end)
+    local used_targets, seen_targets = {}, {}
+    --- Preserve portable STYLEREF fields; resolve custom-style targets per section before caching.
+    local function recover_style_ref(record)
+      local command, argument = record.instruction:match('^%s*(%a+)%s+(.+)$')
+      if not command or command:upper() ~= 'STYLEREF' then return end
+      local target, switches = argument:match('^"([^"]+)"(.*)$')
+      if not target then target, switches = argument:match('^(%S+)(.*)$') end
+      local level = target and (target:match('^[1-9]$') or target:lower():match('^heading%s+([1-9])$'))
+      local needs_number = switches and switches:match('\\[nrwNRW]%f[%W]')
+      if level and (not needs_number or numbered) then
+        -- A numeric style identifier resolves in Word regardless of its display language.
+        record.instruction = 'STYLEREF ' .. level .. switches
+        if needs_number then document.meta.papperSettings.docxNativeCrossref = true end
+        return
+      end
+      local resolved = record.result
+      if target then
+        local key = target:lower()
+        if not seen_targets[key] then
+          seen_targets[key] = true
+          used_targets[#used_targets + 1] = key
+        end
+        -- Shared headers only cache one section's snapshot in XML; prefer the active section's heading.
+        resolved = resolve_section_style(section_index, key) or record.result
+      end
+      -- Convert does not import arbitrary Word styles, so their STYLEREF targets
+      -- would disappear on rebuild and Word would replace the cached title with an error.
+      return pandoc.write(pandoc.Pandoc({pandoc.Para {pandoc.Str(resolved)}}),
+        'markdown', {wrap_text='none'}):gsub('\n+$', ''), true
+    end
     local sensitive
     story, sensitive = fields.prepare(story, format, true, function(fragment) return marker({inline=fragment}) end,
       nil, recover_style_ref)
     prepare_paragraphs(story, styles, marker, false)
+    local cache_key = part .. ':' .. format
+    if #used_targets > 0 then
+      table.sort(used_targets)
+      style_targets[part] = used_targets
+      cache_key = part .. ':' .. format .. ':' .. style_signature(section_index, used_targets)
+    end
     local id = tostring(#manifest.stories + 1)
     local begin_token, end_token = marker({storyBegin=id}), marker({storyEnd=id})
     manifest.stories[#manifest.stories + 1] = {beginToken=begin_token, endToken=end_token, alignment=base_alignment}
@@ -362,8 +471,8 @@ function Pandoc(document)
       appended[#appended + 1] = child
     end
     appended[#appended + 1] = marker_paragraph(body, end_token)
-    cache[key], had_story = id, true
-    if not sensitive then cache[part] = id end
+    cache[cache_key], had_story = id, true
+    if not sensitive and #used_targets == 0 then cache[part] = id end
     return id
   end
 
@@ -374,23 +483,26 @@ function Pandoc(document)
       local refs = section.refs[kind]
       for variant, part in pairs(refs) do inherited[kind][variant] = part end
       if index == 1 then
-        manifest.globals[kind] = import_story(inherited[kind].default, section.format)
+        manifest.globals[kind] = import_story(inherited[kind].default, section.format, index)
         effective[kind].default = manifest.globals[kind]
       elseif refs.default then
-        section.stories[kind .. 'Default'] = import_story(refs.default, section.format)
+        section.stories[kind .. 'Default'] = import_story(refs.default, section.format, index)
       end
       if even and (index == 1 or refs.even) then
-        section.stories[kind .. 'Even'] = import_story(inherited[kind].even, section.format)
+        section.stories[kind .. 'Even'] = import_story(inherited[kind].even, section.format, index)
       end
       if section.differentFirstPage == 'true' and (index == 1 or not previous_first or refs.first) then
-        section.stories[kind .. 'First'] = import_story(inherited[kind].first, section.format)
+        section.stories[kind .. 'First'] = import_story(inherited[kind].first, section.format, index)
       end
-      -- An inherited PAGE field follows the new section's numbering format.
-      -- Materialize it again when the format changes, retaining its visible value.
-      if index > 1 and section.format ~= sections[index - 1].format then
+      -- An inherited PAGE field follows the new section's numbering format, and an inherited
+      -- non-Heading STYLEREF follows the new section's matching heading text.
+      if index > 1 then
+        local format_changed = section.format ~= sections[index - 1].format
         for variant, suffix in pairs({default='Default', even='Even', first='First'}) do
-          if variant == 'default' or (variant == 'even' and even) or (variant == 'first' and section.differentFirstPage == 'true') then
-            local id = import_story(inherited[kind][variant], section.format)
+          local part = inherited[kind][variant]
+          if part and (format_changed or style_targets[part])
+            and (variant == 'default' or (variant == 'even' and even) or (variant == 'first' and section.differentFirstPage == 'true')) then
+            local id = import_story(part, section.format, index)
             if id ~= effective[kind][variant] then section.stories[kind .. suffix] = id end
           end
         end
@@ -403,10 +515,15 @@ function Pandoc(document)
     previous_first = section.differentFirstPage == 'true'
   end
 
-  local rewritten, section_index, border_count = {}, 1, 0
+  local rewritten, section_index, border_count, refs_count, xml_changed = {}, 1, 0, 0, false
   local note_formats = {footnote={}, endnote={}}
   for index, node in ipairs(body.children) do
     if type(node) == 'table' and not xml.is(node, 'sectPr') then
+      if starts_zotero_bibliography(node) then
+        -- Preserve bibliography placement before Pandoc's docx+citations strips ZOTERO_BIBL.
+        refs_count = refs_count + 1
+        rewritten[#rewritten + 1] = marker_paragraph(body, marker({refs=true}))
+      end
       xml.walk(node, function(child)
         for _, kind in ipairs({'footnote', 'endnote'}) do
           if xml.is(child, kind .. 'Reference') then
@@ -415,8 +532,10 @@ function Pandoc(document)
           end
         end
       end)
-      node = fields.prepare(node, sections[section_index].format, false,
+      local did_unwrap
+      node, _, did_unwrap = fields.prepare(node, sections[section_index].format, false,
         body_field_marker, recover_reference)
+      if did_unwrap then xml_changed = true end
       border_count = border_count + prepare_paragraphs(node, styles, marker, true)
     end
     rewritten[#rewritten + 1] = node
@@ -433,8 +552,10 @@ function Pandoc(document)
         if xml.is(note, kind) then
           -- PAGE fields in notes use the section containing the note reference,
           -- including Roman-numbered preliminary matter.
-          notes.children[index] = fields.prepare(note, note_formats[kind][xml.attr(note, 'id')] or 'decimal',
+          local did_unwrap
+          notes.children[index], _, did_unwrap = fields.prepare(note, note_formats[kind][xml.attr(note, 'id')] or 'decimal',
             false, body_field_marker, recover_reference)
+          if did_unwrap then xml_changed = true end
         end
       end
       border_count = border_count + prepare_paragraphs(notes, styles, marker, true)
@@ -443,8 +564,8 @@ function Pandoc(document)
   end
   local first = sections[1]
   manifest.initial = had_story or #sections > 1 or first.pageStart ~= nil or first.differentFirstPage == 'true'
-  if serial == 0 and not manifest.initial then return document end
-  local has_layout = manifest.initial or serial > #references + border_count
+  if serial == 0 and not manifest.initial and not xml_changed then return document end
+  local has_layout = manifest.initial or serial > #references + border_count + refs_count
   if has_layout then manifest.emptyToken = marker({empty=true}) end
   local initial_token = manifest.initial and marker({section=1}) or nil
   if #references > 0 then appended[#appended + 1] = heading_refs.probe(body, references, marker) end
