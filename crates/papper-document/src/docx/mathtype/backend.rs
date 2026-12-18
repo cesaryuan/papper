@@ -1,4 +1,4 @@
-//! Generate complete equation artifacts with versioned caches and portable fallbacks.
+//! Generate complete equation artifacts with versioned caches and renderer diagnostics.
 
 use super::{Binding, Equation, wmf_size};
 use anyhow::{Context, Result, bail, ensure};
@@ -17,6 +17,25 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const MATHTYPE_FAILURE: &str = "由于 Exception.ToString() 失败，因此无法打印异常字符串";
+
+/// Stop DOCX publication when the selected renderer rejects the author's input.
+#[derive(Debug)]
+pub(super) struct PreviewFailure {
+    backend: &'static str,
+    index: usize,
+    latex: String,
+}
+
+impl std::fmt::Display for PreviewFailure {
+    /// Preserve the input so a writer can find the offending formula in the manuscript.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} preview failed for equation {} ({})",
+            self.backend, self.index, self.latex
+        )
+    }
+}
 
 /// Resolve selected options before generating any document artifacts.
 struct Options {
@@ -195,6 +214,7 @@ impl Generator {
                     }
                     return Ok(equation);
                 }
+                Err(error) if error.is::<PreviewFailure>() => return Err(error),
                 Err(error) => {
                     if method == ConversionMethod::Mathtype {
                         if format!("{error:#}").contains(MATHTYPE_FAILURE) {
@@ -313,7 +333,7 @@ impl Generator {
         let profile = self.profile(method);
         let payload = tex_payload(binding, profile)?;
         let native = method != ConversionMethod::Mathtype;
-        let portable = method == ConversionMethod::Rust;
+        let render_preview = method == ConversionMethod::Rust;
         // Retain the old cache identity: renaming the public option does not change MathType artifacts.
         let cache_method = if method == ConversionMethod::Mathtype {
             "set-data"
@@ -321,15 +341,15 @@ impl Generator {
             method.as_str()
         };
         let key = digest(&serde_json::to_vec(&json!({
-            "version": if profile == ConversionProfile::Enhanced { 3 } else { 2 }, "payload": payload, "font_size": binding.size,
+            "version": if render_preview { 4 } else if profile == ConversionProfile::Enhanced { 3 } else { 2 }, "payload": payload, "font_size": binding.size,
             "prefs": prefs.map(digest_file).transpose()?.flatten(),
             "method": cache_method, "engine": if native { Some(native::EQUATION_ENGINE_FINGERPRINT) } else { None },
-            "helper": if portable { &None } else { &self.helper_digest },
-            "backend": if portable { Some(self.options.backend.as_str()) } else { None },
-            "style": if portable { Some(&binding.style) } else { None },
-            "font": if portable && self.options.backend == ConfigSvgBackend::Typst { Some(&self.options.font) } else { None },
-            "font_digest": if portable && self.options.backend == ConfigSvgBackend::Typst { &self.font_digest } else { &None },
-            "calligraphic_font_digest": if portable && self.options.backend == ConfigSvgBackend::Typst { &self.calligraphic_font_digest } else { &None },
+            "helper": if render_preview { &None } else { &self.helper_digest },
+            "backend": render_preview.then_some((self.options.backend.as_str(), &binding.latex)),
+            "style": if render_preview { Some(&binding.style) } else { None },
+            "font": if render_preview && self.options.backend == ConfigSvgBackend::Typst { Some(&self.options.font) } else { None },
+            "font_digest": if render_preview && self.options.backend == ConfigSvgBackend::Typst { &self.font_digest } else { &None },
+            "calligraphic_font_digest": if render_preview && self.options.backend == ConfigSvgBackend::Typst { &self.calligraphic_font_digest } else { &None },
         }))?);
         let folder = self.cache.join(&key[..2]).join(&key);
         if let Ok(equation) = restore(&folder) {
@@ -349,16 +369,8 @@ impl Generator {
                 equation.ole = parts.ole;
                 equation
             } else {
-                // Portable renderers need standard equivalents for extra package commands.
-                let preview_tex = if !parts.extensions_used.is_empty()
-                    && parts.status == native::TranslationStatus::Native
-                {
-                    native::structural_latex(&parts.mtef)?
-                } else {
-                    payload
-                };
                 let preview = native::render_wmf(
-                    &preview_tex,
+                    &binding.latex,
                     WmfRenderOptions {
                         svg_backend: match self.options.backend {
                             ConfigSvgBackend::Typst => SvgBackend::Typst,
@@ -372,7 +384,12 @@ impl Generator {
                         font: &self.options.font.font,
                         calligraphic_font: &self.options.font.calligraphic_font,
                     },
-                )?;
+                )
+                .with_context(|| PreviewFailure {
+                    backend: self.options.backend.as_str(),
+                    index,
+                    latex: binding.latex.clone(),
+                })?;
                 let metadata = serde_json::from_slice(&preview.metadata_json)?;
                 Equation {
                     ole: parts.ole,
@@ -742,13 +759,17 @@ mod tests {
             ConversionProfile::Enhanced,
         )?;
         assert_eq!(parts.status, native::TranslationStatus::Native);
-        assert!(native::structural_latex(&parts.mtef)?.contains(r"a&=b&c&=d\\e&=f&g&=h"));
+        assert!(
+            native::decode_imported_mtef(&parts.mtef)
+                .map_err(anyhow::Error::msg)?
+                .contains(r"a&=b&c&=d\\e&=f&g&=h")
+        );
         Ok(())
     }
 
-    /// A package command must produce a renderable preview and an editable object in each style.
+    /// A successful editable mapping must not hide an unsupported Typst command.
     #[test]
-    fn enhanced_operator_keeps_source_and_distinct_limit_positions() -> Result<()> {
+    fn unsupported_preview_reports_original_formula() -> Result<()> {
         let project = tempfile::tempdir()?;
         let resources = ResourcePaths {
             root: project.path().join("resources"),
@@ -763,25 +784,24 @@ mod tests {
             pandoc_metadata: Default::default(),
             has_yaml_header: false,
         };
-        let mut binding = Binding {
-            latex: r"\argmin_x \norm{x}_2".into(),
+        let mut generator = Generator::new(&resources, &effective, project.path(), None)?;
+        let binding = Binding {
+            latex: r"\norm{x}_2".into(),
             style: "inline".into(),
             marker: Vec::new(),
             math: Vec::new(),
             size: None,
         };
-        let mut generator = Generator::new(&resources, &effective, project.path(), None)?;
-        for style in ["inline", "display"] {
-            binding.style = style.into();
-            let equation = generator.generate(&binding, 0)?;
-            assert_eq!(native::ole_to_latex(&equation.ole)?, binding.latex);
-            let body = native::structural_latex(&native::mtef_from_ole(&equation.ole)?)?;
-            assert!(body.contains(r"\left\|x\right\|_2"));
-            assert_eq!(body.contains(r"\limits_x"), style == "display");
-            let cached = generator.generate(&binding, 0)?;
-            assert!(cached.cache_hit);
-            assert_eq!(cached.ole, equation.ole);
-        }
+        let error = generator
+            .generate(&binding, 7)
+            .err()
+            .expect("unsupported Typst input");
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("equation 7") && message.contains(&binding.latex),
+            "{message}"
+        );
+        assert!(message.contains("unknown command"), "{message}");
         Ok(())
     }
 

@@ -1047,8 +1047,15 @@ a translation failure for `$\cfrac[l]{a}{b}$`. If no selected converter succeeds
 Papper keeps that formula editable as a Word equation and continues converting
 the remaining formulas.
 
-With `mathtypeConversionMethod: rust` or `rust-sdk`, the following examples
-produce editable MathType delimiters, operator limits, colors and frames in DOCX.
+With `mathtypeConversionMethod: rust`, the preview renderer also needs to
+understand your original LaTeX. If Typst or the selected RaTeX renderer fails,
+the DOCX build stops with the formula number, source and renderer error.
+Edit that formula in the manuscript. For example, try `$\left\|x\right\|_2$`
+when Typst rejects `$\norm{x}_2$`, or `$x\hspace{0.1em}y$` for a thin gap.
+
+The editable equation in `rust` and `rust-sdk` supports the extra commands
+below. Use `rust-sdk` on Windows with MathType installed to render these
+examples directly from the editable equation.
 
 ```markdown
 The distance is $\abs{x-y}$ and the norm is $\norm{x}_2$.
@@ -1071,6 +1078,11 @@ $$
 - Use `$...$` for inline equations and `$$...$$` for display equations. Both styles
   are preserved in the editable MathType formula. For a thin gap, use `$A\kern 1pt B$`.
   Other `\kern` lengths are not supported as editable spacing.
+- `${\textstyle\sum}_i x_i$` uses a text-sized sum with an index at the side.
+  Use `$\mathop{\textstyle\sum}\limits_i x_i$` to center the index underneath.
+  When importing a Word formula, `\mathit{\mathcal{G}}` preserves a slanted
+  calligraphic letter and `\mathit{\mathcal{}}_t` keeps a separate empty base
+  for the subscript. A very thin gap can appear as `\hspace{0.05em}`.
 - `\textcolor` supports `black`, `red`, `green`, `blue` and `purple`. For custom
   colors, use `\textcolor[rgb]{1,0.5,0}{x}` or `\textcolor[cmyk]{0,0.5,1,0}{x}`.
   Each component ranges from 0 to 1 in steps of 0.001. The previous color
@@ -1081,7 +1093,8 @@ $$
   horizontal boundary. Mixed alignments and dashed rules may be lost.
 - `\mathtt{A}` selects a monospaced letter. Use `\underleftarrow{x}`,
   `\underrightarrow{x}` or `\underleftrightarrow{x}` for arrows below a group.
-  Portable previews can show a shorter arrow than the editable equation.
+  Typst can reject these arrow commands. Use `rust-sdk` to retain the exact
+  MathType arrow or write `\underset{\leftarrow}{x}` for a fixed-width arrow.
 - For relation alignment in `aligned` or `split`, put one `&` per row immediately
   before `=`, `<`, `>`, `\le`, `\leq`, `\ge`, `\geq`, `\ne`, `\neq` or `\approx`.
   Omit position options and row tags. Use `\leq` and `\geq` for alignment,

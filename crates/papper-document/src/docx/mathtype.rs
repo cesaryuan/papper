@@ -169,6 +169,7 @@ pub(super) fn convert_package(
                 report.converted += 1;
                 report.cache_hits += usize::from(equation.cache_hit);
             }
+            Err(error) if error.is::<backend::PreviewFailure>() => return Err(error),
             Err(error) => {
                 // Keep aligned binding slots: a later success must never replace this formula.
                 report.failures += 1;

@@ -166,7 +166,13 @@ Choose `mathtypeConversionMethod` according to your environment:
 | `auto` | On Windows with MathType available, try `mathtype` and then fall back to `rust`; elsewhere, use `rust`. |
 | `both` | Diagnose conversion differences on Windows with MathType installed; the document uses the `mathtype` result. |
 
-Both `rust` and `rust-sdk` support extra equation commands such as `\norm{x}`,
+With `rust`, the selected preview renderer receives the original LaTeX.
+If it rejects a formula, DOCX generation stops and identifies the formula
+and renderer error. Edit the source to use supported syntax. For example,
+replace `\norm{x}` with `\left\|x\right\|` for Typst. The same rule applies
+when `auto` or `both` runs the Rust preview renderer.
+
+The editable body in `rust` and `rust-sdk` supports commands such as `\norm{x}`,
 `\argmin_x`, `\boxed{x+1}`, `\braket{x}{y}`, `\pdv{f}{x}` and `\pmqty{\imat{3}}`. See the [equation examples](manuscript-syntax.md#equations)
 for supported forms. Choose `rust-sdk` when you need MathType itself to render
 these equations on Windows. The `mathtype` method relies on MathType's own TeX

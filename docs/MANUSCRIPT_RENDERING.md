@@ -483,10 +483,12 @@ When a more complex layout would contain literal TeX, Papper retries the
 previous `align` grid and accepts it only if the entire result is native.
 The Rust side of `both` retains the compatible parser and the `align` rewrite.
 
-For fully native formulas with extra mappings, portable previews use structural
-LaTeX decoded from the generated MTEF. This gives both SVG renderers standard
-delimiters and operators. The OLE keeps the input source. For `rust-sdk` the
-helper receives the same MTEF bytes that go into the OLE. The
+The Rust preview path sends the original binding LaTeX to the configured
+SVG renderer. Its cache key includes that input independently of the normalized
+OLE payload. A renderer error stops publication with the formula index, source
+and backend error. The OLE translator's own failure path can still retain an
+existing native Word equation. For `rust-sdk` the helper receives the same
+MTEF bytes that go into the OLE. The
 [installed MathType check](../scripts/mathtype-rust/README.md#增强转换与本机验收)
 exercises the SDK with and without embedded TeX and inspects the resulting WMFs.
 
@@ -494,8 +496,8 @@ When importing Word equations, Papper decodes OLE and WMF with the same
 structure-first policy. A source comment can survive edits in MathType.
 If only an unverified comment remains, the equation map records a failed
 conversion so the original preview can be retained. Recoverable layout
-changes produce a warning with an offset into the MTEF stream. The preview
-renderer uses the portable LaTeX profile, while import uses the faithful profile.
+changes produce a warning with an offset into the MTEF stream. Import uses
+the Faithful profile.
 
 The `both` comparison excludes WMF previews and JSON metadata. Runtime
 conversion does not build the .NET helper; Windows wheels contain its

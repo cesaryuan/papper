@@ -37,19 +37,6 @@ pub fn encode_latex_with_profile(
     conversion_result(|| mathtype_rust::encode_latex_with_profile(latex, preferences, profile))
 }
 
-/// Recover the visible formula independently of the source retained for editing.
-pub fn structural_latex(mtef: &[u8]) -> Result<String> {
-    conversion_result(|| {
-        mathtype_rust::decode_mtef_report(
-            mtef,
-            mathtype_rust::DecodeMode::Structural,
-            mathtype_rust::LatexOutputProfile::Portable,
-        )
-        .map(|report| report.equation.latex)
-        .map_err(|err| err.to_string())
-    })
-}
-
 /// Recover validated MTEF directly from a generated or cached OLE artifact.
 pub fn mtef_from_ole(ole: &[u8]) -> Result<Vec<u8>> {
     conversion_result(|| mathtype_rust::mtef_from_ole(ole))
@@ -61,53 +48,7 @@ pub fn render_wmf(
     options: WmfRenderOptions,
     math_font: MathFontSelection<'_>,
 ) -> Result<WmfPreview> {
-    let preview_latex = preview_latex(latex, options.svg_backend)?;
-    conversion_result(|| {
-        latex2wmf::render_latex_to_wmf_with_fonts(&preview_latex, options, math_font)
-    })
-}
-
-/// Adapt unsupported preview syntax while keeping the editable OLE source unchanged.
-fn preview_latex(latex: &str, backend: SvgBackend) -> Result<String> {
-    let text = trim_latex_whitespace(latex);
-    let body = if text.starts_with("$$") && text.ends_with("$$") && text.len() >= 4 {
-        &text[2..text.len() - 2]
-    } else if text.starts_with('$') && text.ends_with('$') && text.len() >= 2 {
-        &text[1..text.len() - 1]
-    } else if let Some(inner) = text.strip_prefix(r"\[").and_then(|s| s.strip_suffix(r"\]")) {
-        inner
-    } else {
-        text
-    };
-    let body = trim_latex_whitespace(body);
-    // The pinned renderer trims again after stripping delimiters. An empty group
-    // protects a final control-space without changing its width or visible content.
-    let mut preview = if body.ends_with(char::is_whitespace) {
-        format!("{body}{{}}")
-    } else {
-        body.to_owned()
-    };
-    if backend == SvgBackend::Typst {
-        // MiTeX lacks mspace; its hspace handler accepts em. TeX defines 18mu = 1em.
-        // Consume other escape tokens too so an escaped backslash is never rewritten.
-        static COMMANDS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-            regex::Regex::new(
-                r"\\mspace\s*\{\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*mu\s*\}|\\(?:[a-zA-Z]+|[^a-zA-Z])",
-            ).expect("valid preview command pattern")
-        });
-        preview = COMMANDS
-            .replace_all(&preview, |captures: &regex::Captures<'_>| {
-                match captures
-                    .get(1)
-                    .and_then(|value| value.as_str().parse::<f64>().ok())
-                {
-                    Some(mu) if mu.is_finite() => format!(r"\hspace{{{}em}}", mu / 18.0),
-                    _ => captures[0].to_owned(),
-                }
-            })
-            .into_owned();
-    }
-    Ok(format!("${preview}$"))
+    conversion_result(|| latex2wmf::render_latex_to_wmf_with_fonts(latex, options, math_font))
 }
 
 /// Recover source TeX from OLE, then retain structural fallback for source-free equations.
@@ -116,7 +57,7 @@ pub fn ole_to_latex(ole: &[u8]) -> Result<String> {
 }
 
 /// A stale source comment must never replace a visibly edited Word equation.
-fn decode_imported_mtef(data: &[u8]) -> Result<String, String> {
+pub fn decode_imported_mtef(data: &[u8]) -> Result<String, String> {
     let report = mathtype_rust::decode_mtef_report(
         data,
         mathtype_rust::DecodeMode::StructuralFirst,
@@ -310,49 +251,12 @@ pub fn decode_documents(documents: &[PathBuf]) -> Result<BTreeMap<String, Value>
 mod tests {
     use super::*;
 
-    /// Check actual preview widths so unsupported mspace cannot silently become a zero-width hint.
+    /// A control space in the editable object must survive even if a preview engine trims it.
     #[test]
-    fn typst_mspace_preserves_signed_width_and_source() -> Result<()> {
-        let options = WmfRenderOptions {
-            svg_backend: SvgBackend::Typst,
-            formula_style: FormulaStyle::Inline,
-            font_size_pt: 12.0,
-        };
-        let plain = render_wmf("xy", options, MathFontSelection::default())?;
-        for (mu, width) in [
-            ("18", 12.0),
-            ("2", 12.0 / 9.0),
-            ("-2.5", -12.0 * 2.5 / 18.0),
-        ] {
-            let latex = format!(r"x\mspace{{{mu}mu}}y");
-            let rendered = render_wmf(&latex, options, MathFontSelection::default())?;
-            assert!(
-                (rendered.width_pt - plain.width_pt - width).abs() < 0.51,
-                "math spacing must match mu width within Word's half-point rounding"
-            );
-            let encoded = encode_latex(&latex, None)?;
-            assert_eq!(ole_to_latex(&encoded.ole)?, latex);
-        }
-        Ok(())
-    }
-
-    /// Exercise public encoding and both preview backends after trailing source normalization.
-    #[test]
-    fn trailing_control_space_survives_encoding_and_rendering() -> Result<()> {
+    fn trailing_control_space_survives_encoding() -> Result<()> {
         for latex in ["x\\ ", "$x\\ $", "$$x\\ $$", "  x\\   \r\n"] {
             let encoded = encode_latex(latex, None)?;
             assert_eq!(ole_to_latex(&encoded.ole)?, "x\\ ");
-            for backend in [SvgBackend::Typst, SvgBackend::Ratex] {
-                let rendered = render_wmf(
-                    latex,
-                    WmfRenderOptions {
-                        svg_backend: backend,
-                        ..Default::default()
-                    },
-                    MathFontSelection::default(),
-                )?;
-                assert!(!rendered.wmf.is_empty());
-            }
         }
         assert!(
             encode_latex("x\\", None).is_err(),
