@@ -700,9 +700,9 @@ fn convert_docx(args: crate::ConvertArgs) -> Result<()> {
         .prefix("papper-convert-")
         .tempdir()?;
     let cropped_source = temporary.path().join("image-crops.docx");
-    let svg_rasters = args
-        .subfigure_svg
-        .then(|| temporary.path().join("svg-rasters"));
+    // Stage TIFF panel PNGs even without --subfigure-svg so irregular subfigure
+    // groups can fall back to editable SVGs cleanly; non-TIFF DOCX files incur no work.
+    let svg_rasters = Some(temporary.path().join("svg-rasters"));
     let crop_attributes = matches!(args.image_crop, crate::ImageCropMode::Attributes);
     let import_source = if papper_document::docx::prepare_image_crops(
         &source,
@@ -805,14 +805,12 @@ fn convert_docx(args: crate::ConvertArgs) -> Result<()> {
             .resource("pandoc/filters/convert/media_paths.lua")
             .into_os_string(),
     ]);
-    if args.subfigure_svg {
-        command.extend([
-            "--lua-filter".into(),
-            resources
-                .resource("pandoc/filters/convert/subfigure_svg.lua")
-                .into_os_string(),
-        ]);
-    }
+    command.extend([
+        "--lua-filter".into(),
+        resources
+            .resource("pandoc/filters/convert/subfigure_svg.lua")
+            .into_os_string(),
+    ]);
     command.extend([
         "--lua-filter".into(),
         resources
@@ -832,7 +830,14 @@ fn convert_docx(args: crate::ConvertArgs) -> Result<()> {
         ),
         (
             "PAPPER_CONVERT_SUBFIGURE_SVG".into(),
-            args.subfigure_svg.then(|| "1".into()),
+            Some(
+                if args.subfigure_svg {
+                    "1"
+                } else {
+                    "irregular"
+                }
+                .into(),
+            ),
         ),
         (
             "PAPPER_CONVERT_OUTPUT_DIR".into(),

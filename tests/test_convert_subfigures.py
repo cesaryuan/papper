@@ -105,13 +105,16 @@ def test_convert_editable_svg_from_docx(rust_executable: Path, tmp_path: Path, m
     assert baselines[0] == baselines[1]
     assert baselines[0][0] > max(panel["y"] + panel["height"] for panel in (left, right))
     assert bottom["y"] > baselines[0][-1]
-    # The original Crossref export also retains both titles in its native caption syntax.
+    # Without --svg, an uneven-row 2+1 layout automatically falls back to the same editable SVG.
     crossref = subprocess.run([str(rust_executable), "convert", "paper.docx", "-o", "crossref", "--offline"],
                               cwd=tmp_path, env={**os.environ, "PAPPER_RESOURCE_ROOT": str(ROOT)},
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
     assert crossref.returncode == 0, crossref.stdout + crossref.stderr
     plain = (tmp_path / "crossref" / "paper.md").read_text(encoding="utf-8")
-    assert 'caption-en="Comparison"' in plain and 'caption-en="**Field blue**"' in plain
+    assert 'caption-en="Comparison"' in plain and "](media/subfigure-subfig-1.svg)" in plain
+    fallback_svg = ET.parse(tmp_path / "crossref" / "media" / "subfigure-subfig-1.svg").getroot()
+    fallback_meta = json.loads(fallback_svg.find("s:metadata", ns).text)
+    assert fallback_meta["width"] == 432 and fallback_meta["layout"]["rows"] == [2, 1]
     # A later import must not destroy edits made to the SVG in VS Code.
     svg_path.write_text("<svg><!-- manual edit --></svg>", encoding="utf-8")
     retry = subprocess.run(result.args, cwd=tmp_path, env={**os.environ, "PAPPER_RESOURCE_ROOT": str(ROOT)},
@@ -372,3 +375,52 @@ def test_subfigure_markdown_snapshot(tmp_path: Path, snapshot_update: bool) -> N
     repeated = run_pandoc(output, "-t", "markdown-simple_tables-multiline_tables", "--standalone", "--wrap=none", "-L",
                           str(ROOT / "pandoc/filters/convert/detect_subfigures.lua"))
     assert repeated.stdout == converted
+
+
+def test_irregular_subfigure_falls_back_to_svg_without_flag(rust_executable: Path, tmp_path: Path) -> None:
+    """Default convert keeps regular grids in Markdown and falls back uneven-row grids (e.g. 2+1) to SVG."""
+    doc = Document()
+    img = tmp_path / "panel.png"
+    Image.new("RGB", (80, 60), "teal").save(img)
+
+    regular = doc.add_table(rows=4, cols=2)
+    for col, (label, color) in enumerate((("a", "red"), ("b", "blue"))):
+        regular.cell(0, col).paragraphs[0].add_run().add_picture(str(img), width=Inches(2))
+        regular.cell(1, col).text = f"({label}) 常规{label}"
+        en = regular.cell(2, col).paragraphs[0]
+        en.add_run(f"({label}) ")
+        en.add_run(f"Field {color}").bold = True
+    regular.cell(3, 0).merge(regular.cell(3, 1)).text = "图 1 常规双栏"
+
+    doc.add_paragraph("正文过渡段落。")
+
+    irregular = doc.add_table(rows=5, cols=2)
+    for col, label in enumerate(("a", "b")):
+        irregular.cell(0, col).paragraphs[0].add_run().add_picture(str(img), width=Inches(2))
+        irregular.cell(1, col).text = f"({label}) 桥梁{label}"
+    irregular.cell(2, 0).paragraphs[0].add_run().add_picture(str(img), width=Inches(2))
+    irregular.cell(3, 0).text = "(c) 桥梁c"
+    irregular.cell(4, 0).merge(irregular.cell(4, 1)).text = "图 2 不规则两列"
+
+    doc.save(tmp_path / "mixed.docx")
+    result = subprocess.run(
+        [str(rust_executable), "convert", "mixed.docx", "-o", "out", "--offline"],
+        cwd=tmp_path,
+        env={**os.environ, "PAPPER_RESOURCE_ROOT": str(ROOT)},
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    out = tmp_path / "out"
+    markdown = (out / "mixed.md").read_text(encoding="utf-8")
+    assert "subfigGrid: true" in markdown
+    assert "::: {#fig:subfig-1" in markdown and 'caption-en="**Field blue**"' in markdown
+    assert "::: {#fig:subfig-2" not in markdown
+    svg_path = out / "media" / "subfigure-subfig-2.svg"
+    assert svg_path.is_file()
+    assert f"](media/{svg_path.name})" in markdown and "#fig:subfig-2" in markdown
+    ns = {"s": "http://www.w3.org/2000/svg"}
+    metadata = json.loads(ET.parse(svg_path).getroot().find("s:metadata", ns).text)
+    assert metadata["layout"]["rows"] == [2, 1]
+    left, _, bottom = metadata["elements"]
+    assert (bottom["x"], bottom["width"]) == pytest.approx((left["x"], left["width"]))
+

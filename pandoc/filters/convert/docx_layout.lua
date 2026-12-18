@@ -184,7 +184,8 @@ local function collect_sections(body, rels, entries)
       local count = lines and tonumber(xml.attr(lines, 'countBy') or '0')
       record.lineNumbers = count and count > 0
         and ({continuous='continuous', newPage='restart-page', newSection='restart-section'})[restart] or 'false'
-      if #result == 0 and os.getenv('PAPPER_CONVERT_SUBFIGURE_SVG') == '1' then
+      local svg_mode = os.getenv('PAPPER_CONVERT_SUBFIGURE_SVG')
+      if #result == 0 and (svg_mode == '1' or svg_mode == 'all' or svg_mode == 'irregular') then
         local size = xml.child(props, 'pgSz')
         local w = size and tonumber(xml.attr(size, 'w'))
         local l = margins and tonumber(xml.attr(margins, 'left'))

@@ -43,8 +43,12 @@
 -- crossrefs.lua resolves Word links; crossrefs_fuzz.lua can resolve typed references.
 
 local used, remapped = {}, {}
-local groups, vertical, conflicts, singles = 0, 0, 0, 0
-local svg_output = os.getenv('PAPPER_CONVERT_SUBFIGURE_SVG') == '1'
+local groups, regular_groups, vertical, conflicts, singles = 0, 0, 0, 0, 0
+local svg_mode = os.getenv('PAPPER_CONVERT_SUBFIGURE_SVG')
+local svg_output = svg_mode == '1' or svg_mode == 'all'
+-- In default CLI convert mode ("irregular"), uneven-row grids (e.g. 2+2+...+1)
+-- defer to subfigure_svg.lua instead of flattening into single-column rows.
+local svg_irregular = svg_output or svg_mode == 'irregular'
 local caption_text = dofile(pandoc.path.join {pandoc.path.directory(PANDOC_SCRIPT_FILE), 'caption_text.lua'})
 local drop_prefix, caption_markdown = caption_text.drop_prefix, caption_text.markdown
 
@@ -393,7 +397,8 @@ local function make_group(rows, caption, original_id, english)
   end
   local irregular = false
   for _, row in ipairs(rows) do if #row ~= #rows[1] then irregular = true end end
-  if irregular and not svg_output then
+  local defer_to_svg = svg_output or (svg_irregular and irregular)
+  if irregular and not svg_irregular then
     local flat = {}
     for _, row in ipairs(rows) do for _, panel in ipairs(row) do flat[#flat + 1] = { panel } end end
     rows = flat
@@ -451,8 +456,8 @@ local function make_group(rows, caption, original_id, english)
           image.attributes['original-' .. dimension] = image.attributes[dimension]
         end
       end
-      image.attributes.width = string.format('%.6g%%', panel.cell_percent or 100 / #row)
-      if column == 1 and row.occupied_columns then
+      image.attributes.width = string.format('%.6g%%', (defer_to_svg and panel.cell_percent) or (100 / #row))
+      if defer_to_svg and column == 1 and row.occupied_columns then
         image.attributes['papper-convert-row-columns'] = row.occupied_columns .. '/' .. row.total_columns
       end
       image.attributes.height = nil
@@ -463,13 +468,14 @@ local function make_group(rows, caption, original_id, english)
   end
   blocks[#blocks + 1] = pandoc.Para(clean)
   groups = groups + 1
+  if not defer_to_svg then regular_groups = regular_groups + 1 end
   local div = pandoc.Div(blocks, pandoc.Attr(parent))
   if translation then div.attributes['caption-en'] = translation end
   if label_conflict then
     io.stderr:write('[detect-subfigures] ' .. parent .. ': kept differing panel letters in their original languages\n')
   end
   -- The SVG writer restores single-column crossref rows if it cannot represent this irregular group.
-  if svg_output and irregular then div.attributes['papper-convert-uneven-rows'] = '1' end
+  if defer_to_svg and irregular then div.attributes['papper-convert-uneven-rows'] = '1' end
   return div
 end
 
@@ -482,7 +488,7 @@ local function table_group(element, following)
   if external and not caption_number(external) then external = nil end
   local candidates, rows, pending = {}, {}, nil
   local shares, total = {}, 0
-  if svg_output then
+  if svg_irregular then
     for index, spec in ipairs(element.colspecs) do
       shares[index] = tonumber(spec[2])
       if not shares[index] or shares[index] <= 0 then shares = {}; break end
@@ -498,7 +504,7 @@ local function table_group(element, following)
       local images, fragments = read_cell(cell)
       if not images then return nil end
       -- SVG rows can represent unequal Word columns and merged horizontal cells.
-      if svg_output and #images == 1 then
+      if svg_irregular and #images == 1 then
         local share = 0
         for index = column, column + cell.col_span - 1 do
           share = share + (shares[index] or 1)
@@ -534,7 +540,7 @@ local function table_group(element, following)
         pending = panels
       else
         -- A prefix of occupied columns gives a left-aligned row width without inventing empty images.
-        if svg_output and contiguous and occupied > 0 and occupied < #element.colspecs then
+        if svg_irregular and contiguous and occupied > 0 and occupied < #element.colspecs then
           panels.occupied_columns, panels.total_columns = occupied, #element.colspecs
         end
         rows[#rows + 1] = panels
@@ -631,7 +637,7 @@ function Pandoc(doc)
     Blocks = detect_blocks,
   })
   if groups > 0 or singles > 0 then
-    if groups > 0 and not svg_output then doc.meta.subfigGrid = pandoc.MetaBool(true) end
+    if regular_groups > 0 then doc.meta.subfigGrid = pandoc.MetaBool(true) end
     doc = doc:walk({ Link = function(link)
       local replacement = remapped[link.target:match('^#(.+)$')]
       if replacement then link.target = '#' .. replacement; return link end

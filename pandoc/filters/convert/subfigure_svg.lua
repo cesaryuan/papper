@@ -339,10 +339,16 @@ end
 function Pandoc(doc)
   local width = tonumber(pandoc.utils.stringify(doc.meta['papper-subfigure-width'] or '')) or 160*72/25.4
   doc.meta['papper-subfigure-width']=nil
+  -- When PAPPER_CONVERT_SUBFIGURE_SVG=irregular, only uneven-row groups fall back
+  -- to SVG while regular grids stay in editable subfigGrid Markdown.
+  local irregular_only = resource.getenv('PAPPER_CONVERT_SUBFIGURE_SVG') == 'irregular'
   local remaining = false
   doc=doc:walk({Div=function(div)
     local uneven=div.attributes['papper-convert-uneven-rows']
     div.attributes['papper-convert-uneven-rows']=nil
+    if irregular_only and not uneven then
+      return div
+    end
     local image = convert(div,width)
     if not image and div.identifier:match('^fig:') then
       remaining = true
