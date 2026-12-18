@@ -898,8 +898,10 @@ appearance is a separate `custom-style`. See the syntax guide for examples.
 The optional [thesis-style equation terms](manuscript-syntax.md#thesis-style-equation-terms)
 block uses the `式中` paragraph style for its DOCX and HTML cells. The bundled
 style has no first-line indent and zero paragraph spacing before/after.
-Column widths adapt to the rendered content and available page width; font-size
-changes therefore affect the space reserved for symbols automatically.
+In DOCX, fixed column widths are computed from the resolved `式中` font size,
+each block's widest symbol (with a shared minimum width), and the page text
+width, keeping “式中” and “——” aligned across every block; font-size changes
+therefore scale the computed column widths automatically.
 Configure its font and line spacing under `docxStyle` when a thesis requires
 this special layout:
 

@@ -56,15 +56,19 @@ pub fn finalize_docx(
 ) -> Result<()> {
     let mut package = Package::open(input)?;
     let custom_properties_changed = package.normalize_custom_properties()?;
-    let changed = if let Some(options) = postprocess {
-        postprocess_package(&mut package, effective, options)?;
+    let (changed, equation_terms_tables) = if let Some(options) = postprocess {
+        let equation_terms_tables = postprocess_package(&mut package, effective, options)?;
         // Previously the intermediate save normalized these parts before
         // MathType read them. Preserve that order without recompressing media.
         package.normalize()?;
-        true
+        (true, equation_terms_tables)
     } else {
-        finalize_package_content(&mut package, effective)?
-    } || custom_properties_changed;
+        (
+            finalize_package_content(&mut package, effective)?,
+            std::collections::BTreeSet::new(),
+        )
+    };
+    let changed = changed || custom_properties_changed;
     let report = if let Some(options) = equations {
         if let Some(marked) = options.marked_output {
             // Explicit inspection keeps the pre-conversion DOCX; ordinary
@@ -75,13 +79,21 @@ pub fn finalize_docx(
                 papper_core::paths::atomic_write(marked, &std::fs::read(input)?)?;
             }
         }
-        Some(mathtype::convert_package(
+        let report = mathtype::convert_package(
             &mut package,
             options.resources,
             effective,
             options.project_dir,
             options.work_dir,
-        )?)
+        )?;
+        // Re-measure equation-terms symbol columns using the exact rendered MathType WMF widths.
+        if !equation_terms_tables.is_empty() && report.total > 0 {
+            let mut document = package.xml("word/document.xml")?;
+            let styles = package.xml("word/styles.xml")?;
+            tables::resize_equation_terms(&mut document, &styles, &equation_terms_tables);
+            package.set_xml("word/document.xml", &document);
+        }
+        Some(report)
     } else {
         None
     };
@@ -334,7 +346,7 @@ fn postprocess_package(
     package: &mut Package,
     effective: &EffectiveMetadata,
     options: &DocxPostprocessOptions,
-) -> Result<()> {
+) -> Result<std::collections::BTreeSet<usize>> {
     let mut document = package.xml("word/document.xml")?;
     let mut styles = package.xml("word/styles.xml")?;
     footer::apply(package, &mut document, &styles, &effective.pmt_settings)?;
@@ -347,7 +359,7 @@ fn postprocess_package(
     lists::bracketed(package, &mut document, &mut styles)?;
     tables::convert_table_text_styles(&mut document, &styles);
     tables::equation_metadata(&mut document);
-    tables::table_metadata(&mut document)?;
+    let equation_terms_tables = tables::table_metadata(&mut document, &styles)?;
     captions::keep_groups(&mut document, &styles);
     tables::format_equations(&mut document);
     formatting::apply_para_equation(&mut document, &mut styles)?;
@@ -361,7 +373,7 @@ fn postprocess_package(
     syntax::annotate(package, &mut document)?;
     package.set_xml("word/document.xml", &document);
     package.set_xml("word/styles.xml", &styles);
-    Ok(())
+    Ok(equation_terms_tables)
 }
 
 /// Finalize generated header/footer content and note marks even when optional formatting is disabled.

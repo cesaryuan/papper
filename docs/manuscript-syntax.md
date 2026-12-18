@@ -1204,12 +1204,15 @@ yourself; Papper does not insert it.
 DOCX and HTML render a borderless four-column layout: “式中” on the first row
 only, right-aligned symbols, centered “——”, and left-aligned descriptions.
 Descriptions wrap within their own column. There is no header row, visible
-caption, or table number. A preceding equation is optional. Column widths adapt
-to each block's contents: “式中” and “——” take only the space they need, the
-symbol column fits the longest symbol, and descriptions use the remaining text
-width. Word and the browser calculate these widths using the rendered content;
-there are no fixed column percentages. For symbols wider than the available
-page area or a required manual column layout, use a
+caption, or table number. A preceding equation is optional. In DOCX, Papper
+writes explicit fixed column widths based on the `式中` font size and page text
+width: “式中” and “——” keep the same fixed width across every block in the
+document, the symbol column starts from a consistent minimum width and expands
+to fit each block's widest formula or symbol (capped so descriptions keep ample
+room), and descriptions take the remaining width. In HTML, the browser sizes
+the narrow columns to their content and assigns the remaining width to
+descriptions. For symbols wider than the available page area or a required
+manual column layout, use a
 [borderless table](#custom-table-styles-and-borderless-layouts).
 
 Cell paragraphs use the bundled `式中` text style, with no first-line indent

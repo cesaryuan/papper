@@ -79,17 +79,29 @@ def test_equation_terms_output(
     assert terms_style.xpath("./w:pPr/w:spacing/@w:line", namespaces=namespace) == ["360"]
     tables = document.xpath("//w:tbl[w:tblPr/w:tblStyle/@w:val='TableNoBorder']", namespaces=namespace)
     assert [len(table.xpath("./w:tr", namespaces=namespace)) for table in tables] == [4, 1]
+    grid_widths = []
     for table in tables:
-        assert table.xpath("./w:tblPr/w:tblLayout/@w:type", namespaces=namespace) == ["autofit"]
+        assert table.xpath("./w:tblPr/w:tblLayout/@w:type", namespaces=namespace) == ["fixed"]
+        cols = [int(w) for w in table.xpath("./w:tblGrid/w:gridCol/@w:w", namespaces=namespace)]
+        assert len(cols) == 4
+        assert table.xpath("./w:tblPr/w:tblW/@w:type", namespaces=namespace) == ["dxa"]
+        assert table.xpath("./w:tblPr/w:tblW/@w:w", namespaces=namespace) == [str(sum(cols))]
+        grid_widths.append(cols)
         for row in table.xpath("./w:tr", namespaces=namespace):
             cells = row.xpath("./w:tc", namespaces=namespace)
             assert len(cells) == 4
             assert "".join(cells[2].xpath(".//w:t/text()", namespaces=namespace)) == "——"
-            for cell, alignment in zip(cells, ["left", "right", "center", "left"], strict=True):
+            for cell, col_w, alignment in zip(cells, cols, ["left", "right", "center", "left"], strict=True):
+                assert cell.xpath("./w:tcPr/w:tcW/@w:type", namespaces=namespace) == ["dxa"]
+                assert cell.xpath("./w:tcPr/w:tcW/@w:w", namespaces=namespace) == [str(col_w)]
                 if not cell.xpath(".//w:t | .//m:oMath", namespaces=namespace):
                     continue
                 assert cell.xpath("./w:p[1]/w:pPr/w:jc/@w:val", namespaces=namespace) == [alignment]
                 assert cell.xpath("./w:p[1]/w:pPr/w:pStyle/@w:val", namespaces=namespace) == [style_id]
+    # Uniform "式中" and "——" widths across blocks; long symbol column expands above the minimum.
+    assert grid_widths[0][0] == grid_widths[1][0] == grid_widths[0][2] == grid_widths[1][2]
+    assert sum(grid_widths[0]) == sum(grid_widths[1])
+    assert grid_widths[0][1] > grid_widths[1][1]
     assert tables[0].xpath(".//m:oMath", namespaces=namespace)
     assert tables[0].xpath(".//w:r[w:t='Kernel size']/w:rPr/w:b", namespaces=namespace)
     assert document.xpath("//w:t[text()='Table 1 Ordinary numbered table.']", namespaces=namespace)

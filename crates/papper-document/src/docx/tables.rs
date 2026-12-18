@@ -4,6 +4,7 @@ use super::formatting::{paragraph_style, style_index};
 use super::xml::{Element, Node};
 use anyhow::Result;
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Identify structural equation tables using both math and their surrounding label text.
 pub(crate) fn is_equation(table: &Element) -> bool {
@@ -226,35 +227,426 @@ fn autofit(table: &mut Element, mode: &str) -> Result<()> {
     Ok(())
 }
 
-/// Let Word measure the first three columns and give descriptions the remaining page width.
-fn equation_terms_layout(table: &mut Element) {
-    let properties = table.word("w:tblPr");
-    properties.word("w:tblLayout").set("w:type", "autofit");
-    let width = properties.word("w:tblW");
-    width.set("w:type", "pct");
-    width.set("w:w", "5000");
-    // Pandoc seeds the grid with equal widths even without authored column sizes.
-    // Remove those preferences so each block adapts to its own longest symbol.
-    for column in table.word("w:tblGrid").elements_mut() {
-        column.attrs.remove("w:w");
+const EQUATION_TERMS_RIGHT_MARGIN_DXA: i64 = 100;
+const EQUATION_TERMS_LABEL_BUFFER_DXA: i64 = 80;
+const EQUATION_TERMS_SYMBOL_BUFFER_DXA: i64 = 120;
+
+/// Resolve the active text width (in twips) for a section, falling back to A4 margins.
+fn sect_text_width_dxa(sect_pr: &Element) -> Option<i64> {
+    let size = sect_pr.child("w:pgSz");
+    let margins = sect_pr.child("w:pgMar");
+    let page_w = size
+        .and_then(|value| value.attr("w:w"))
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(11906);
+    let left = margins
+        .and_then(|value| value.attr("w:left"))
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(1440);
+    let right = margins
+        .and_then(|value| value.attr("w:right"))
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(1440);
+    let width = page_w - left - right;
+    (width > 0).then_some(width)
+}
+
+/// Find the effective body text width (in twips) for a document.
+fn document_text_width_dxa(document: &Element) -> i64 {
+    if let Some(body) = document.child("w:body")
+        && let Some(sect_pr) = body.child("w:sectPr")
+        && let Some(width) = sect_text_width_dxa(sect_pr)
+    {
+        return width;
     }
+    let mut found = None;
+    document.visit(&mut |element| {
+        if element.name == "w:sectPr" && found.is_none() {
+            found = sect_text_width_dxa(element);
+        }
+    });
+    found.unwrap_or(9026)
+}
+
+/// Resolve the `式中` paragraph style font size in points by walking `basedOn` and `docDefaults`.
+fn equation_terms_font_pt(styles: &Element) -> f64 {
+    let mut by_id: BTreeMap<&str, &Element> = BTreeMap::new();
+    let mut terms_id: Option<&str> = None;
+    for style in styles.elements().filter(|el| el.name == "w:style") {
+        if let Some(id) = style.attr("w:styleId") {
+            by_id.insert(id, style);
+            if style
+                .child("w:name")
+                .and_then(|name| name.attr("w:val"))
+                .is_some_and(|name| name == "式中")
+            {
+                terms_id = Some(id);
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut current = terms_id;
+    while let Some(id) = current {
+        if !seen.insert(id) {
+            break;
+        }
+        let Some(style) = by_id.get(id) else {
+            break;
+        };
+        if let Some(half_pts) = style
+            .child("w:rPr")
+            .and_then(|rpr| rpr.child("w:sz"))
+            .and_then(|sz| sz.attr("w:val"))
+            .and_then(|val| val.parse::<f64>().ok())
+            .filter(|&val| val > 0.0)
+        {
+            return half_pts / 2.0;
+        }
+        current = style
+            .child("w:basedOn")
+            .and_then(|base| base.attr("w:val"));
+    }
+    if let Some(half_pts) = styles
+        .child("w:docDefaults")
+        .and_then(|defaults| defaults.child("w:rPrDefault"))
+        .and_then(|defaults| defaults.child("w:rPr"))
+        .and_then(|rpr| rpr.child("w:sz"))
+        .and_then(|sz| sz.attr("w:val"))
+        .and_then(|val| val.parse::<f64>().ok())
+        .filter(|&val| val > 0.0)
+    {
+        return half_pts / 2.0;
+    }
+    12.0
+}
+
+/// Parse a CSS length such as `width:42.5pt` from a VML shape's `style` attribute into points.
+fn vml_shape_width_pt(style: &str) -> Option<f64> {
+    for decl in style.split(';') {
+        let Some((key, raw_val)) = decl.split_once(':') else {
+            continue;
+        };
+        if !key.trim().eq_ignore_ascii_case("width") {
+            continue;
+        }
+        let val = raw_val.trim();
+        let split = val
+            .find(|ch: char| !(ch.is_ascii_digit() || ch == '.' || ch == '-'))
+            .unwrap_or(val.len());
+        let number: f64 = val[..split].parse().ok()?;
+        let factor = match val[split..].trim().to_ascii_lowercase().as_str() {
+            "pt" | "" => 1.0,
+            "in" => 72.0,
+            "cm" => 72.0 / 2.54,
+            "mm" => 72.0 / 25.4,
+            "px" => 0.75,
+            _ => return None,
+        };
+        if number > 0.0 {
+            return Some(number * factor);
+        }
+    }
+    None
+}
+
+/// Estimate the rendered width of plain or math text characters at a given font size in points.
+fn text_width_pt(text: &str, font_pt: f64, math: bool) -> f64 {
+    let mut width = 0.0;
+    for ch in text.chars() {
+        let factor = if ch.is_whitespace() {
+            if math { 0.25 } else { 0.30 }
+        } else if ('\u{2e80}'..='\u{9fff}').contains(&ch)
+            || ('\u{f900}'..='\u{faff}').contains(&ch)
+            || ('\u{ff00}'..='\u{ffef}').contains(&ch)
+            || ('\u{3000}'..='\u{303f}').contains(&ch)
+        {
+            1.0
+        } else if matches!(
+            ch,
+            '+' | '-' | '=' | '<' | '>' | '×' | '·' | '⋅' | '∈' | '≤' | '≥' | '≠' | '≈' | '∼' | '±'
+        ) {
+            0.85
+        } else if matches!(ch, '.' | ',' | ':' | ';' | '\'' | '!' | '|' | '(' | ')' | '[' | ']') {
+            0.35
+        } else if ch.is_ascii_uppercase() || ('\u{0391}'..='\u{03a9}').contains(&ch) {
+            if math { 0.74 } else { 0.70 }
+        } else if math {
+            0.60
+        } else {
+            0.55
+        };
+        width += factor * font_pt;
+    }
+    width
+}
+
+/// Recursively estimate the rendered width of an OMML expression in points.
+fn measure_omml_pt(element: &Element, font_pt: f64) -> f64 {
+    match element.name.as_str() {
+        "m:r" => {
+            let sz = element
+                .child("w:rPr")
+                .and_then(|rpr| rpr.child("w:sz"))
+                .and_then(|sz| sz.attr("w:val"))
+                .and_then(|v| v.parse::<f64>().ok())
+                .map(|hp| hp / 2.0)
+                .unwrap_or(font_pt);
+            element
+                .elements()
+                .filter(|child| child.name == "m:t")
+                .map(|t| text_width_pt(&t.direct_text(), sz, true))
+                .sum()
+        }
+        "m:sSub" | "m:sSup" => {
+            let base = element
+                .child("m:e")
+                .map(|e| measure_omml_pt(e, font_pt))
+                .unwrap_or(0.0);
+            let script = element
+                .child("m:sub")
+                .or_else(|| element.child("m:sup"))
+                .map(|s| measure_omml_pt(s, font_pt * 0.72))
+                .unwrap_or(0.0);
+            base + script
+        }
+        "m:sSubSup" | "m:sPre" => {
+            let base = element
+                .child("m:e")
+                .map(|e| measure_omml_pt(e, font_pt))
+                .unwrap_or(0.0);
+            let sub = element
+                .child("m:sub")
+                .map(|s| measure_omml_pt(s, font_pt * 0.72))
+                .unwrap_or(0.0);
+            let sup = element
+                .child("m:sup")
+                .map(|s| measure_omml_pt(s, font_pt * 0.72))
+                .unwrap_or(0.0);
+            base + sub.max(sup)
+        }
+        "m:f" => {
+            let num = element
+                .child("m:num")
+                .map(|n| measure_omml_pt(n, font_pt * 0.9))
+                .unwrap_or(0.0);
+            let den = element
+                .child("m:den")
+                .map(|d| measure_omml_pt(d, font_pt * 0.9))
+                .unwrap_or(0.0);
+            num.max(den) + 0.30 * font_pt
+        }
+        "m:d" => {
+            let items: Vec<_> = element.elements().filter(|child| child.name == "m:e").collect();
+            let inner: f64 = items.iter().map(|e| measure_omml_pt(e, font_pt)).sum();
+            let separators = (items.len() + 1) as f64 * 0.42 * font_pt;
+            inner + separators
+        }
+        "m:rad" => {
+            let deg = element
+                .child("m:deg")
+                .map(|d| measure_omml_pt(d, font_pt * 0.55))
+                .unwrap_or(0.0);
+            let base = element
+                .child("m:e")
+                .map(|e| measure_omml_pt(e, font_pt))
+                .unwrap_or(0.0);
+            deg + 0.75 * font_pt + base
+        }
+        "m:nary" => {
+            let sub = element
+                .child("m:sub")
+                .map(|s| measure_omml_pt(s, font_pt * 0.72))
+                .unwrap_or(0.0);
+            let sup = element
+                .child("m:sup")
+                .map(|s| measure_omml_pt(s, font_pt * 0.72))
+                .unwrap_or(0.0);
+            let body = element
+                .child("m:e")
+                .map(|e| measure_omml_pt(e, font_pt))
+                .unwrap_or(0.0);
+            1.15 * font_pt + sub.max(sup) + body
+        }
+        "m:func" => {
+            let name = element
+                .child("m:fName")
+                .map(|n| measure_omml_pt(n, font_pt))
+                .unwrap_or(0.0);
+            let body = element
+                .child("m:e")
+                .map(|e| measure_omml_pt(e, font_pt))
+                .unwrap_or(0.0);
+            name + 0.20 * font_pt + body
+        }
+        "m:acc" | "m:bar" | "m:box" | "m:borderBox" | "m:groupChr" => element
+            .child("m:e")
+            .map(|e| measure_omml_pt(e, font_pt))
+            .unwrap_or(0.0)
+            .max(0.65 * font_pt),
+        "m:limLow" | "m:limUpp" => {
+            let base = element
+                .child("m:e")
+                .map(|e| measure_omml_pt(e, font_pt))
+                .unwrap_or(0.0);
+            let lim = element
+                .child("m:lim")
+                .map(|l| measure_omml_pt(l, font_pt * 0.75))
+                .unwrap_or(0.0);
+            base.max(lim)
+        }
+        "m:m" => {
+            let mut col_widths: Vec<f64> = Vec::new();
+            for row in element.elements().filter(|child| child.name == "m:mr") {
+                for (index, cell) in row
+                    .elements()
+                    .filter(|child| child.name == "m:e")
+                    .enumerate()
+                {
+                    let w = measure_omml_pt(cell, font_pt);
+                    if index < col_widths.len() {
+                        col_widths[index] = col_widths[index].max(w);
+                    } else {
+                        col_widths.push(w);
+                    }
+                }
+            }
+            let gaps = col_widths.len().saturating_sub(1) as f64 * 0.8 * font_pt;
+            col_widths.into_iter().sum::<f64>() + gaps
+        }
+        name if name.ends_with("Pr") => 0.0,
+        _ => element
+            .elements()
+            .map(|child| measure_omml_pt(child, font_pt))
+            .sum(),
+    }
+}
+
+/// Measure one inline element inside a symbol cell in points, preferring exact WMF/Drawing sizes.
+fn measure_inline_pt(element: &Element, font_pt: f64) -> f64 {
+    match element.name.as_str() {
+        "w:pPr" | "w:rPr" | "w:bookmarkStart" | "w:bookmarkEnd" | "w:fldChar" | "w:instrText" => {
+            0.0
+        }
+        "w:r" => {
+            let mut exact = None;
+            element.visit(&mut |child| {
+                if exact.is_some() {
+                    return;
+                }
+                if child.name == "v:shape"
+                    && let Some(style) = child.attr("style")
+                {
+                    exact = vml_shape_width_pt(style);
+                } else if child.name == "wp:extent"
+                    && let Some(cx) = child
+                        .attr("cx")
+                        .and_then(|val| val.parse::<f64>().ok())
+                        .filter(|&val| val > 0.0)
+                {
+                    exact = Some(cx / 12700.0);
+                }
+            });
+            if let Some(width) = exact {
+                return width;
+            }
+            let sz = element
+                .child("w:rPr")
+                .and_then(|rpr| rpr.child("w:sz"))
+                .and_then(|sz| sz.attr("w:val"))
+                .and_then(|v| v.parse::<f64>().ok())
+                .map(|hp| hp / 2.0)
+                .unwrap_or(font_pt);
+            element
+                .elements()
+                .filter(|child| child.name == "w:t")
+                .map(|t| text_width_pt(&t.direct_text(), sz, false))
+                .sum()
+        }
+        "m:oMath" | "m:oMathPara" => measure_omml_pt(element, font_pt),
+        _ => element
+            .elements()
+            .map(|child| measure_inline_pt(child, font_pt))
+            .sum(),
+    }
+}
+
+/// Measure the widest paragraph inside a table cell in points.
+fn measure_cell_width_pt(cell: &Element, font_pt: f64) -> f64 {
+    cell.elements()
+        .filter(|child| child.name == "w:p")
+        .map(|paragraph| {
+            paragraph
+                .elements()
+                .map(|child| measure_inline_pt(child, font_pt))
+                .sum::<f64>()
+        })
+        .fold(0.0_f64, f64::max)
+}
+
+/// Write explicit fixed widths for an equation-terms table so Word and DOCXIDE align identically.
+fn equation_terms_layout(table: &mut Element, text_width_dxa: i64, font_pt: f64) {
+    // Keep "式中" and "——" at a uniform fixed width across every block in the document.
+    let fixed_label_dxa = (2.0 * font_pt * 20.0).round() as i64
+        + EQUATION_TERMS_RIGHT_MARGIN_DXA
+        + EQUATION_TERMS_LABEL_BUFFER_DXA;
+    let min_symbol_dxa = (4.0 * font_pt * 20.0).round() as i64;
+    let max_symbol_dxa = ((text_width_dxa * 45) / 100).max(min_symbol_dxa);
+
+    let max_symbol_pt = table
+        .elements()
+        .filter(|row| row.name == "w:tr")
+        .filter_map(|row| row.elements().filter(|cell| cell.name == "w:tc").nth(1))
+        .map(|cell| measure_cell_width_pt(cell, font_pt))
+        .fold(0.0_f64, f64::max);
+    let measured_symbol_dxa = (max_symbol_pt * 20.0).ceil() as i64
+        + EQUATION_TERMS_RIGHT_MARGIN_DXA
+        + EQUATION_TERMS_SYMBOL_BUFFER_DXA;
+    let symbol_dxa = measured_symbol_dxa.clamp(min_symbol_dxa, max_symbol_dxa);
+    let description_dxa = (text_width_dxa - fixed_label_dxa * 2 - symbol_dxa).max(1200);
+    let widths = [
+        fixed_label_dxa,
+        symbol_dxa,
+        fixed_label_dxa,
+        description_dxa,
+    ];
+    let total_dxa: i64 = widths.iter().sum();
+
+    let properties = table.word("w:tblPr");
+    properties.word("w:tblLayout").set("w:type", "fixed");
+    let width = properties.word("w:tblW");
+    width.set("w:type", "dxa");
+    width.set("w:w", total_dxa.to_string());
+
+    let grid = table.word("w:tblGrid");
+    grid.children.clear();
+    for col_width in widths {
+        grid.push(Element::with_attrs(
+            "w:gridCol",
+            &[("w:w", &col_width.to_string())],
+        ));
+    }
+
     for row in table.elements_mut().filter(|row| row.name == "w:tr") {
         for (index, cell) in row
             .elements_mut()
             .filter(|cell| cell.name == "w:tc")
             .enumerate()
         {
+            let Some(&col_width) = widths.get(index) else {
+                continue;
+            };
             let properties = cell.word("w:tcPr");
             let width = properties.word("w:tcW");
-            width.set("w:type", "auto");
-            width.set("w:w", "0");
-            if index < 3 {
-                // Word otherwise breaks CJK labels, dashes, or formulas to
-                // satisfy a narrow initial grid instead of expanding the column.
+            width.set("w:type", "dxa");
+            width.set("w:w", col_width.to_string());
+            if index == 0 || index == 2 {
+                // Never break the fixed-width "式中" or "——" tokens across lines.
                 properties.word("w:noWrap");
+            }
+            if index < 3 {
                 let margin = properties.word("w:tcMar").word("w:right");
                 margin.set("w:type", "dxa");
-                margin.set("w:w", "100");
+                margin.set("w:w", EQUATION_TERMS_RIGHT_MARGIN_DXA.to_string());
             }
         }
     }
@@ -291,19 +683,88 @@ fn indices(text: &str) -> Result<Vec<usize>> {
 }
 
 /// Apply explicit table attributes, including markers inside nested layout tables.
-pub(crate) fn table_metadata(document: &mut Element) -> Result<()> {
+/// Returns the 0-based pre-order indices of `equation_terms` tables for optional post-MathType sizing.
+pub(crate) fn table_metadata(document: &mut Element, styles: &Element) -> Result<BTreeSet<usize>> {
+    let text_width_dxa = document_text_width_dxa(document);
+    let font_pt = equation_terms_font_pt(styles);
     let Some(body) = document.child_mut("w:body") else {
-        return Ok(());
+        return Ok(BTreeSet::new());
     };
-    table_metadata_in(body)
+    let mut table_counter = 0usize;
+    let mut equation_terms_tables = BTreeSet::new();
+    table_metadata_in(
+        body,
+        text_width_dxa,
+        font_pt,
+        &mut table_counter,
+        &mut equation_terms_tables,
+    )?;
+    Ok(equation_terms_tables)
+}
+
+/// Recompute explicit widths for recorded `equation_terms` tables after MathType replaces OMML with WMF shapes.
+pub(crate) fn resize_equation_terms(
+    document: &mut Element,
+    styles: &Element,
+    target_indices: &BTreeSet<usize>,
+) {
+    if target_indices.is_empty() {
+        return;
+    }
+    let text_width_dxa = document_text_width_dxa(document);
+    let font_pt = equation_terms_font_pt(styles);
+    let Some(body) = document.child_mut("w:body") else {
+        return;
+    };
+    let mut table_counter = 0usize;
+    resize_equation_terms_in(
+        body,
+        text_width_dxa,
+        font_pt,
+        &mut table_counter,
+        target_indices,
+    );
+}
+
+/// Walk containers in the same pre-order as `table_metadata_in` to resize recorded equation-terms tables.
+fn resize_equation_terms_in(
+    container: &mut Element,
+    text_width_dxa: i64,
+    font_pt: f64,
+    table_counter: &mut usize,
+    target_indices: &BTreeSet<usize>,
+) {
+    for child in container.elements_mut() {
+        if child.name == "w:tbl" {
+            let current = *table_counter;
+            *table_counter += 1;
+            if target_indices.contains(&current) {
+                equation_terms_layout(child, text_width_dxa, font_pt);
+            }
+        }
+        resize_equation_terms_in(
+            child,
+            text_width_dxa,
+            font_pt,
+            table_counter,
+            target_indices,
+        );
+    }
 }
 
 /// Pair sibling markers with their tables before recursively processing nested containers.
-fn table_metadata_in(body: &mut Element) -> Result<()> {
+fn table_metadata_in(
+    body: &mut Element,
+    text_width_dxa: i64,
+    font_pt: f64,
+    table_counter: &mut usize,
+    equation_terms_tables: &mut BTreeSet<usize>,
+) -> Result<()> {
     let mut pending = None;
     let mut captions = Vec::new();
     let mut pairs = Vec::new();
     let mut markers = Vec::new();
+    let mut marked_children = BTreeSet::new();
     for (index, node) in body.children.iter().enumerate() {
         let Node::Element(element) = node else {
             continue;
@@ -424,7 +885,8 @@ fn table_metadata_in(body: &mut Element) -> Result<()> {
             }
         }
         if attributes.get("equation_terms").and_then(Value::as_str) == Some("true") {
-            equation_terms_layout(table);
+            equation_terms_layout(table, text_width_dxa, font_pt);
+            marked_children.insert(index);
         }
         if whole_revision {
             // A bilingual table has two caption paragraphs sharing the same revision.
@@ -439,9 +901,30 @@ fn table_metadata_in(body: &mut Element) -> Result<()> {
     }
     for index in markers.into_iter().rev() {
         body.children.remove(index);
+        // Shift recorded table child indices after removing earlier marker paragraphs.
+        marked_children = marked_children
+            .into_iter()
+            .map(|child| if child > index { child - 1 } else { child })
+            .collect();
     }
-    for child in body.elements_mut() {
-        table_metadata_in(child)?;
+    for (child_index, child) in body.children.iter_mut().enumerate() {
+        let Node::Element(element) = child else {
+            continue;
+        };
+        if element.name == "w:tbl" {
+            let current = *table_counter;
+            *table_counter += 1;
+            if marked_children.contains(&child_index) {
+                equation_terms_tables.insert(current);
+            }
+        }
+        table_metadata_in(
+            element,
+            text_width_dxa,
+            font_pt,
+            table_counter,
+            equation_terms_tables,
+        )?;
     }
     Ok(())
 }
