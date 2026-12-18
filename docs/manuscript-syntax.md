@@ -1076,13 +1076,15 @@ $$
   `\operatornamewithlimits{argmax}` place scripts beside inline operators and above
   or below display operators. Use `\limits` or `\nolimits` to override the placement.
 - Use `$...$` for inline equations and `$$...$$` for display equations. Both styles
-  are preserved in the editable MathType formula. For a thin gap, use `$A\kern 1pt B$`.
-  Other `\kern` lengths are not supported as editable spacing.
+  are preserved in the editable MathType formula. For thin gaps, use `\,`,
+  `\hspace{1pt}`, or `\hspace{0.05em}` (each preserves a distinct MathType space
+  width and works in both Word OMML and MathType builds). Other `\hspace`,
+  `\kern`, and `\mkern` lengths are not supported as editable spacing.
 - `${\textstyle\sum}_i x_i$` uses a text-sized sum with an index at the side.
   Use `$\mathop{\textstyle\sum}\limits_i x_i$` to center the index underneath.
   When importing a Word formula, `\mathit{\mathcal{G}}` preserves a slanted
   calligraphic letter and `\mathit{\mathcal{}}_t` keeps a separate empty base
-  for the subscript. A very thin gap can appear as `\hspace{0.05em}`.
+  for the subscript. Very thin gaps can appear as `\hspace{1pt}` or `\hspace{0.05em}`.
 - `\textcolor` supports `black`, `red`, `green`, `blue` and `purple`. For custom
   colors, use `\textcolor[rgb]{1,0.5,0}{x}` or `\textcolor[cmyk]{0,0.5,1,0}{x}`.
   Each component ranges from 0 to 1 in steps of 0.001. The previous color

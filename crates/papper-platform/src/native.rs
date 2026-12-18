@@ -8,7 +8,7 @@ pub use mathtype_rust::{
 };
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::panic::UnwindSafe;
 use std::path::{Path, PathBuf};
@@ -56,40 +56,92 @@ pub fn ole_to_latex(ole: &[u8]) -> Result<String> {
     conversion_result(|| mathtype_rust::decode_ole(ole, mathtype_rust::DecodeMode::Auto))
 }
 
-/// A stale source comment must never replace a visibly edited Word equation.
-pub fn decode_imported_mtef(data: &[u8]) -> Result<String, String> {
-    let report = mathtype_rust::decode_mtef_report(
+/// Decode MTEF with structural-first freshness checks and return the full report.
+fn decode_imported_mtef_report(data: &[u8]) -> Result<mathtype_rust::DecodeReport, String> {
+    mathtype_rust::decode_mtef_report(
         data,
         mathtype_rust::DecodeMode::StructuralFirst,
         mathtype_rust::LatexOutputProfile::Faithful,
     )
-    .map_err(|err| err.to_string())?;
-    if let Some(d) = report.diagnostics.first() {
-        eprintln!(
-            "[WARN] MathType import {:?}, {:?} at byte {}: {} ({} diagnostics)",
-            report.fidelity,
-            d.issue,
-            d.offset,
-            d.detail,
-            report.diagnostics.len()
-        );
-    }
-    report.into_verified().map(|eq| eq.latex)
+    .map_err(|err| err.to_string())
+}
+
+/// A stale source comment must never replace a visibly edited Word equation.
+pub fn decode_imported_mtef(data: &[u8]) -> Result<String, String> {
+    decode_imported_mtef_report(data)?
+        .into_verified()
+        .map(|eq| eq.latex)
 }
 
 /// Import visible OLE records or let the caller retain the preview.
-fn decode_imported_ole(ole: &[u8]) -> Result<String> {
-    conversion_result(|| decode_imported_mtef(&mathtype_rust::mtef_from_ole(ole)?))
+fn decode_imported_ole_report(ole: &[u8]) -> Result<mathtype_rust::DecodeReport> {
+    conversion_result(|| decode_imported_mtef_report(&mathtype_rust::mtef_from_ole(ole)?))
 }
 
 /// Apply the same freshness policy to MTEF stored in WMF comments.
-fn decode_imported_wmf(wmf: &[u8]) -> Result<Option<String>> {
+fn decode_imported_wmf_report(wmf: &[u8]) -> Result<Option<mathtype_rust::DecodeReport>> {
     conversion_result(|| {
         mathtype_rust::mtef_from_wmf(wmf)?
             .as_deref()
-            .map(decode_imported_mtef)
+            .map(decode_imported_mtef_report)
             .transpose()
     })
+}
+
+/// Aggregate MathType import diagnostics per document so repeated notices never drown real warnings.
+#[derive(Default)]
+struct ImportDiagnosticSummary {
+    size_preferences_equations: usize,
+    substantive_equations: usize,
+    substantive_counts: BTreeMap<mathtype_rust::DecodeIssue, usize>,
+}
+
+impl ImportDiagnosticSummary {
+    /// Record every distinct issue on one successfully decoded equation.
+    fn record(&mut self, diagnostics: &[mathtype_rust::DecodeDiagnostic]) {
+        if diagnostics.is_empty() {
+            return;
+        }
+        let issues: BTreeSet<_> = diagnostics.iter().map(|d| d.issue).collect();
+        if issues.contains(&mathtype_rust::DecodeIssue::SizePreferences) {
+            self.size_preferences_equations += 1;
+        }
+        let mut has_substantive = false;
+        for issue in issues {
+            if issue == mathtype_rust::DecodeIssue::SizePreferences {
+                continue;
+            }
+            has_substantive = true;
+            *self.substantive_counts.entry(issue).or_default() += 1;
+        }
+        if has_substantive {
+            self.substantive_equations += 1;
+        }
+    }
+
+    /// Emit concise per-document summaries separating substantive losses from global size preferences.
+    fn emit(&self, document: &Path) {
+        if self.substantive_equations > 0 {
+            let breakdown = self
+                .substantive_counts
+                .iter()
+                .map(|(issue, count)| format!("{issue:?} ({count})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            eprintln!(
+                "[WARN] MathType import normalized {} equation(s) in {}: {breakdown}",
+                self.substantive_equations,
+                document.display()
+            );
+        }
+        if self.size_preferences_equations > 0 {
+            eprintln!(
+                "[INFO] MathType import omitted non-default size preferences on {} equation(s) in {} (controlled by style.yml on rebuild)",
+                self.size_preferences_equations,
+                document.display()
+            );
+        }
+    }
 }
 
 /// Format small content digests used by cache keys and the Lua equation map.
@@ -196,13 +248,24 @@ pub fn mathtype_objects(docx: &Path) -> Result<Vec<Vec<u8>>> {
 pub fn decode_documents(documents: &[PathBuf]) -> Result<BTreeMap<String, Value>> {
     let mut result = BTreeMap::new();
     for document in documents {
+        let mut summary = ImportDiagnosticSummary::default();
         for ole in mathtype_objects(document)? {
             let key = hex(&Sha1::digest(&ole));
             if result.contains_key(&key) {
                 continue;
             }
-            let value = match decode_imported_ole(&ole) {
-                Ok(latex) => json!(latex),
+            let value = match decode_imported_ole_report(&ole)
+                .and_then(|report| {
+                    let diagnostics = report.diagnostics.clone();
+                    report
+                        .into_verified()
+                        .map(|eq| (eq.latex, diagnostics))
+                        .map_err(anyhow::Error::msg)
+                }) {
+                Ok((latex, diagnostics)) => {
+                    summary.record(&diagnostics);
+                    json!(latex)
+                }
                 Err(error) => {
                     eprintln!(
                         "[WARN] Could not decode equation {key} in {}: {error}",
@@ -229,9 +292,22 @@ pub fn decode_documents(documents: &[PathBuf]) -> Result<BTreeMap<String, Value>
             if result.contains_key(&key) {
                 continue;
             }
-            let decoded = decode_imported_wmf(&wmf);
+            let decoded = decode_imported_wmf_report(&wmf).and_then(|report| {
+                report
+                    .map(|report| {
+                        let diagnostics = report.diagnostics.clone();
+                        report
+                            .into_verified()
+                            .map(|eq| (eq.latex, diagnostics))
+                            .map_err(anyhow::Error::msg)
+                    })
+                    .transpose()
+            });
             let value = match decoded {
-                Ok(Some(latex)) => json!(latex),
+                Ok(Some((latex, diagnostics))) => {
+                    summary.record(&diagnostics);
+                    json!(latex)
+                }
                 Ok(None) => continue,
                 Err(error) => {
                     eprintln!(
@@ -243,6 +319,7 @@ pub fn decode_documents(documents: &[PathBuf]) -> Result<BTreeMap<String, Value>
             };
             result.insert(key, value);
         }
+        summary.emit(document);
     }
     Ok(result)
 }
@@ -250,6 +327,14 @@ pub fn decode_documents(documents: &[PathBuf]) -> Result<BTreeMap<String, Value>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Import visible OLE records for unit tests using the same freshness check.
+    fn decode_imported_ole(ole: &[u8]) -> Result<String> {
+        decode_imported_ole_report(ole)?
+            .into_verified()
+            .map(|eq| eq.latex)
+            .map_err(anyhow::Error::msg)
+    }
 
     /// A control space in the editable object must survive even if a preview engine trims it.
     #[test]
