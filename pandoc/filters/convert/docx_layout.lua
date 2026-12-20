@@ -12,6 +12,7 @@ local fields = dofile(pandoc.path.join {directory, 'docx_layout_fields.lua'})
 local heading_refs = dofile(pandoc.path.join {directory, 'heading_refs.lua'})
 local borders = dofile(pandoc.path.join {directory, 'docx_layout_borders.lua'})
 local outline = dofile(pandoc.path.join {directory, 'docx_layout_outline.lua'})
+local toc = dofile(pandoc.path.join {directory, 'docx_layout_toc.lua'})
 local R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 
 --- Resolve internal package targets relative to their source part.
@@ -511,6 +512,8 @@ function Pandoc(document)
   end
 
   local rewritten, section_index, border_count, refs_count, xml_changed = {}, 1, 0, 0, false
+  -- Detect whole directories before per-paragraph field recovery unwraps simple fields.
+  toc.find(body.children)
   for index, node in ipairs(body.children) do
     if type(node) == 'table' and not xml.is(node, 'sectPr') then
       if starts_zotero_bibliography(node) then
@@ -547,8 +550,12 @@ function Pandoc(document)
   local first = sections[1]
   manifest.initial = had_story or #sections > 1 or first.pageStart ~= nil or first.pageFormat ~= nil
     or first.differentFirstPage == 'true'
-  if serial == 0 and not manifest.initial and not xml_changed then return document end
   local has_layout = manifest.initial or serial > #references + border_count + refs_count
+  -- Directory-only imports must not override the manuscript's default page stories.
+  local before_toc = serial
+  rewritten = toc.mark(rewritten, function(record) return marker_paragraph(body, marker(record)) end)
+  local has_toc = serial > before_toc
+  if serial == 0 and not manifest.initial and not xml_changed then return document end
   if has_layout then manifest.emptyToken = marker({empty=true}) end
   local initial_token = manifest.initial and marker({section=1}) or nil
   if #references > 0 then appended[#appended + 1] = heading_refs.probe(body, references, marker) end
@@ -579,6 +586,7 @@ function Pandoc(document)
   -- into the AST after the reader has extracted its normal metadata instead.
   if initial_token then parsed.blocks:insert(1, pandoc.Para {pandoc.Str(initial_token)}) end
   parsed = recover_markers(parsed, prefix, records)
+  if has_toc then parsed.blocks = toc.restore(parsed.blocks, records) end
   if has_layout then parsed.meta['papper-convert-layout'] = pandoc.MetaString(pandoc.json.encode(manifest)) end
   return parsed
 end

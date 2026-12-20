@@ -15,7 +15,7 @@ If the user wants to change reusable style behavior, update `style.yml`. Papper-
 
 For DOCX footers, set `docxFooter: {content: '- []{t="pageNum"} -', alignment: center}`. Alignment accepts `left`, `center`, and `right`. Use `null` to retain reference footers or empty content to clear them. Page-number and date placeholders work in body paragraphs and page stories. Read `papper guide style docx-page-layout` before replacing authored reference footers.
 
-For DOCX-only empty spans such as `[]{t="toc" title="Contents"}`, `listofFigures`, `listofTables`, `sectionBreak`, `pageBreak`, and `date`, read `papper guide syntax docx-native-insertions`. Directories and section breaks occupy standalone paragraphs; section options apply after the break and override global page stories. Update directories in Word after pagination.
+For DOCX insertions such as `[]{t="toc" title="Contents"}`, `listofFigures`, `listofTables`, `sectionBreak`, `pageBreak`, and `date`, read `papper guide syntax docx-native-insertions`. Use a fenced Div such as `::: {t="toc" title=""}` to keep fallback Markdown for HTML and LaTeX. Directories and section breaks stand alone. Section options apply after the break and override global page stories. Update directories in Word after pagination.
 
 Footer content supports Pandoc Markdown: single-line content is inline Markdown; multiline content supports paragraphs, lists, and tables. `[]{t="pageNum" format="lowerRoman"}` selects a page-number format. Notes and bibliography citations are rejected; manuscript cross-references are unsupported. Read the page-layout guide for supported formats and table alignment.
 

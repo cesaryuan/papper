@@ -439,11 +439,32 @@ Formatting below.
 
 ## DOCX Native Insertions
 
-Use empty spans `[]{t="..."}` to insert Word features that ordinary Markdown
-cannot express. These insertions take effect only in DOCX; HTML and LaTeX
-display no content for these spans and do not reproduce their fields or layout. Type and option
-names are case-sensitive. Unknown types, unknown options, nonempty spans, and
+Use an empty span `[]{t="..."}` to insert a Word feature in DOCX. HTML and
+LaTeX display nothing for an empty span. To supply alternative content for
+other formats, put the same attributes on a fenced Div in the manuscript body.
+The Div acts like a standalone directive in DOCX. Type and option names are
+case-sensitive. Unknown types, unknown options, nonempty directive spans and
 invalid option values fail the DOCX build with an explanation.
+
+For example, keep a shared title above a table of contents and use
+`title=""` to suppress the automatic Word title.
+
+```markdown
+**Contents**
+
+::: {t="toc" title="" depth="2"}
+Introduction 1
+
+**Methods** 5
+:::
+```
+
+DOCX replaces the whole Div with an updatable two-level directory. HTML and
+LaTeX render the two paragraphs with their formatting. Only the text outside
+the Div appears in every format. The fallback page numbers are static.
+Edit them if pagination changes. The same form works for other standalone
+insertions, including `listofFigures`, `listofTables` and `field`. A field's
+`result` still controls its initial Word display independently of the fallback.
 
 ### Contents and Figure or Table Lists
 
@@ -1745,6 +1766,14 @@ its Markdown file; use a separate output directory to keep multiple Markdown ver
 Word headings without automatic numbering are marked `.unnumbered` so a later
 build does not add a section number. Heading links still work, and section
 numbers typed directly into the heading text are kept as text.
+
+Convert wraps a standalone Word table of contents in a
+[`t="toc"` Div](#docx-native-insertions). For example, a directory covering
+levels 1 through 3 becomes `::: {t="toc" title="" depth="3"}` with the saved
+entries and page numbers inside. A separate heading stays outside the Div.
+Rebuilding DOCX creates a new directory field. Update it in Word after
+pagination. HTML and LaTeX show the saved entries. Manually typed directories,
+caption lists and directories based on custom style selections stay as text.
 
 To edit imported subfigure layouts with Papper Tools in VS Code, use
 `papper convert existing-paper.docx -o converted --svg`. A recognized group such

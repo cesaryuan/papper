@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Describe an attribute's authored string value, suggestions, and accepted spellings.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Attribute {
     pub description: String,
@@ -23,7 +23,7 @@ pub struct Attribute {
 }
 
 /// Classify authoring values without treating free-form examples as an exhaustive enum.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AttributeType {
     String,
@@ -33,7 +33,7 @@ pub enum AttributeType {
 }
 
 /// Describe one discriminator value and the properties accepted for that element.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Variant {
     pub description: String,
@@ -62,7 +62,13 @@ fn is_false(value: &bool) -> bool {
 
 /// Embed the same catalog that the shipped Lua filters read at runtime.
 pub fn describe_attributes() -> Result<BTreeMap<String, Element>> {
-    Ok(serde_json::from_str(include_str!(
+    let mut elements: BTreeMap<String, Element> = serde_json::from_str(include_str!(
         "../../../pandoc/filters/shared/element-attributes.json"
-    ))?)
+    ))?;
+    // A fenced directive accepts the same t values and options as a standalone span.
+    let directives = elements["emptySpan"].variants.clone();
+    if let Some(div) = elements.get_mut("div") {
+        div.variants = directives;
+    }
+    Ok(elements)
 }

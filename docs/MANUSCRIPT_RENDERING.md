@@ -199,6 +199,17 @@ when a new footer layer is supplied, or remove the lower-priority footer when
 a legacy layer is supplied. A same-source `docxFooter`, including null, wins.
 Explicit header/footer nulls survive reply override serialization and merging.
 
+`convert/docx_layout_toc.lua` matches complete heading TOC fields across
+paragraphs before simple fields are unwrapped. Nested PAGEREF fields belong
+to the cached result. Boundary paragraphs delimit that result during the
+DOCX reread, including inside Word content controls. Restoring the blocks as
+a Div keeps any separate heading and following section outside the fallback.
+
+`shared/directive_fallbacks.lua` resolves manuscript Divs carrying `t` before
+cross-references and citations. DOCX gets a standalone empty directive span,
+so fallback headings and citations cannot affect numbering. Other writers
+receive the enclosed blocks.
+
 `docx_directives.lua` runs before global story rendering, after manuscript
 numbering, and before final image handling. `docx_fields.lua` shares PAGE/DATE
 and custom `field` validation and cached field markers with `docx_footer.lua`.

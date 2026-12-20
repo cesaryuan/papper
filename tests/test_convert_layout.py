@@ -71,6 +71,51 @@ def run_papper(executable: Path, directory: Path, *arguments: str) -> subprocess
     return result
 
 
+def test_convert_toc_preserves_cached_entries_only_for_non_word_outputs(tmp_path: Path, rust_executable: Path) -> None:
+    """Recover split TOC instructions across paragraphs without stopping at nested page references."""
+    document = Document()
+    document.add_paragraph("Original contents")
+    first = document.add_paragraph()
+    add_field(first, r' TOC \o "1-4" \h \z \u ', "First entry ")
+    # Move the outer end past the second entry, as in a Word-generated directory.
+    end = first.runs[-1]._r
+    first._p.remove(end)
+    add_field(first, r" PAGEREF _Toc123 \h ", "12")
+    last = document.add_paragraph("Last entry 25")
+    last._p.append(end)
+    # Word often places both the heading and the field inside a content control.
+    control = OxmlElement("w:sdt")
+    content = OxmlElement("w:sdtContent")
+    control.append(content)
+    paragraphs = document.paragraphs
+    paragraphs[0]._p.addprevious(control)
+    for paragraph in paragraphs:
+        content.append(paragraph._p)
+    document.add_paragraph("Translated contents 30")
+    add_field(document.add_paragraph(), r' TOC \c "Custom label" ', "Custom list 35")
+    add_field(document.add_paragraph("Inline "), " TOC ", "keep this", simple=True)
+    add_field(document.add_paragraph(), " TOC ", "Short list", simple=True)
+    document.save(tmp_path / "paper.docx")
+    run_papper(rust_executable, tmp_path, "convert", "paper.docx", "-o", ".")
+    markdown = (tmp_path / "paper.md").read_text(encoding="utf-8")
+    assert 't="toc"' in markdown and 'depth="4"' in markdown and 'title=""' in markdown
+    run_papper(rust_executable, tmp_path, "build", "docx", "paper.md", "--no-mathtype", "-o", "out.docx")
+    rebuilt = Document(tmp_path / "out.docx")
+    fields = [node.text.strip() for node in rebuilt.element.iter(qn("w:instrText"))]
+    assert [field for field in fields if field.startswith("TOC")] == [r'TOC \o "1-4" \h \z', r'TOC \o "1-3" \h \z']
+    text = "\n".join(p.text for p in rebuilt.paragraphs)
+    assert "First entry" not in text and "Last entry" not in text
+    assert "Original contents" in text and "Translated contents 30" in text and "Custom list 35" in text
+    assert "Inline keep this" in text and "Short list" not in text
+    run_papper(rust_executable, tmp_path, "build", "html", "paper.md", "-o", "out.html")
+    html = etree.HTML((tmp_path / "out.html").read_bytes(), parser=etree.HTMLParser(encoding="utf-8"))
+    body = " ".join(" ".join(html.xpath("//body//text()")).split())
+    assert "First entry 12 Last entry 25" in body
+    assert "Short list" in body
+    assert html.xpath("//strong[contains(normalize-space(.), 'First entry')]")
+    assert not html.xpath('//div[@data-t="toc" or @t="toc"]')
+
+
 def add_outline_numbering(document, chapter_format: str = "%1") -> int:
     """Create a three-level decimal outline for headings in the Word fixture."""
     numbering = document.part.numbering_part.element

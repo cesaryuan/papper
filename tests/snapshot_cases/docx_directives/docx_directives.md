@@ -8,7 +8,11 @@ papperSettings:
     content: 'Page []{t="pageNum"}'
 ---
 
-[]{t="toc" title="Research contents" depth="2"}
+::: {t="toc" title="Research contents" depth="2"}
+**Methods** 1
+
+Results 4
+:::
 
 []{t="listofFigures" title="Main figures"}
 

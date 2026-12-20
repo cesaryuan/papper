@@ -25,6 +25,13 @@ Markdown keeps headings such as an abstract unnumbered even when section
 numbering is enabled. Convert preserves heading anchors and any numbering typed
 as part of the heading text.
 
+For a standalone Word table of contents, Convert keeps the saved entries and
+page numbers in a [fenced `t="toc"` Div](manuscript-syntax.md#docx-native-insertions).
+The heading remains separate. DOCX rebuilds the directory from the manuscript
+headings when you update the field in Word. HTML and LaTeX display the saved
+entries. A second, manually translated directory stays as written. Convert
+also leaves custom style lists and lists of captions as ordinary content.
+
 Convert preserves Roman page numbering for front matter with
 `pageFormat="upperRoman"` or `pageFormat="lowerRoman"` on the section break.
 When the body returns to Arabic numerals, Convert writes `pageFormat="decimal"`.

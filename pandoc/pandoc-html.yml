@@ -16,6 +16,7 @@ columns: 1
 # Filters are applied in order so cross-references and citations are resolved
 # before Pandoc writes the standalone HTML document.
 filters:
+  - ${.}/filters/shared/directive_fallbacks.lua
   - ${.}/filters/shared/bracketed_lists.lua
   - ${.}/filters/shared/equation_terms.lua
   - ${.}/filters/shared/fix_math.lua
