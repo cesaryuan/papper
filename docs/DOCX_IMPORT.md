@@ -25,6 +25,15 @@ Markdown keeps headings such as an abstract unnumbered even when section
 numbering is enabled. Convert preserves heading anchors and any numbering typed
 as part of the heading text.
 
+Convert preserves Roman page numbering for front matter with
+`pageFormat="upperRoman"` or `pageFormat="lowerRoman"` on the section break.
+When the body returns to Arabic numerals, Convert writes `pageFormat="decimal"`.
+Word uses this section setting for directory page numbers. A footer's
+`pageNum` format affects only the number printed in that footer. Convert
+leaves `[]{t="pageNum"}` unformatted unless the Word field itself specifies
+a number format. A linked footer can therefore follow the change from
+Roman to Arabic numerals without a separate footer override.
+
 Word's rectangular image crops are retained as editable image attributes by
 default (`--image-crop attributes`). Original image files are preserved, and
 the resulting Markdown uses attributes such as `crop-right="52.014"`. Values

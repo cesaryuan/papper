@@ -10,10 +10,16 @@ local formats = {
   ALPHABETIC='upperLetter', alphabetic='lowerLetter', ArabicDash='decimalEnclosedDash',
   Ordinal='ordinal', CardText='cardinalText', OrdText='ordinalText', Hex='hex',
 }
-local section_formats = {
-  decimal=true, upperRoman=true, lowerRoman=true, upperLetter=true, lowerLetter=true,
-  decimalEnclosedDash=true, ordinal=true, cardinalText=true, ordinalText=true, hex=true,
-}
+local attributes = dofile(pandoc.path.join {directory, '../shared/element_attributes.lua'})
+local catalog = attributes.load(pandoc.path.join {directory, '../shared/element-attributes.json'})
+local section_formats = attributes.page_formats(catalog)
+
+--- Word defaults an omitted section format to decimal, while Papper carries formats forward.
+function fields.page_format(format, previous)
+  local current = section_formats[format] and format or 'decimal'
+  local prior = section_formats[previous] and previous or 'decimal'
+  if current ~= prior then return current end
+end
 
 --- Quote attributes using entities so nested Markdown doesn't consume Word field switches.
 function fields.quote(value)
@@ -22,22 +28,22 @@ function fields.quote(value)
 end
 
 --- Express a field in supported Papper syntax, preserving unsupported PAGE switches generically.
-local function fragment(record, format, all_fields)
+local function fragment(record, all_fields)
   local instruction = record.instruction:gsub('%s+', ' '):match('^%s*(.-)%s*$')
   local command, rest = instruction:match('^(%a+)(.*)$')
   if not command then return nil end
   if command:upper() == 'PAGE' then
-    local selected = format ~= 'decimal' and section_formats[format] and format or nil
-    local unknown, explicit = false, false
+    -- A bare PAGE follows its section. Only a numeric switch pins the field format.
+    local selected, unknown = nil, false
     for switch in rest:gmatch('\\%*%s+([^%s]+)') do
-      if formats[switch] then selected, explicit = formats[switch], true
+      if formats[switch] then selected = formats[switch]
       elseif switch:upper() ~= 'MERGEFORMAT' and switch:upper() ~= 'CHARFORMAT' then unknown = true end
     end
     -- Other PAGE options cannot be represented by pageNum, so keep the original
     -- Word instruction instead of silently changing the numbering format.
     local remaining = rest:gsub('\\%*%s+[^%s]+', ''):gsub('%s+', '')
-    if not unknown and remaining == '' and (section_formats[format] or format == nil) then
-      return '[]{t="pageNum"' .. (selected and ' format=' .. fields.quote(selected) or '') .. '}', not explicit
+    if not unknown and remaining == '' then
+      return '[]{t="pageNum"' .. (selected and ' format=' .. fields.quote(selected) or '') .. '}'
     end
   elseif not all_fields then
     return nil
@@ -52,13 +58,13 @@ local function text_node(context, text)
 end
 
 --- Replace supported fields while retaining surrounding Word runs and typography.
-function fields.prepare(root, format, all_fields, marker, recover_ref, recover_style_ref)
-  local stack, sensitive, unwrapped = {}, false, false
+function fields.prepare(root, all_fields, marker, recover_ref, recover_style_ref)
+  local stack, unwrapped = {}, false
   --- Preserve numbered heading REF semantics before Pandoc reads the cached text.
   local function replacement(record)
     local reference = (recover_ref and recover_ref(record)) or (recover_style_ref and recover_style_ref(record))
     if reference then return reference end
-    return fragment(record, format, all_fields)
+    return fragment(record, all_fields)
   end
   -- Field instructions may span several runs. Identify the complete field
   -- before editing its cached result; malformed/unclosed fields remain intact.
@@ -67,8 +73,7 @@ function fields.prepare(root, format, all_fields, marker, recover_ref, recover_s
     if xml.is(node, 'fldSimple') then
       local instruction = xml.attr(node, 'instr') or ''
       local record = {instruction=instruction, result=xml.text(node)}
-      node._layout_fragment, node._layout_sensitive = replacement(record)
-      sensitive = sensitive or node._layout_sensitive or false
+      node._layout_fragment = replacement(record)
       if not node._layout_fragment then
         -- Pandoc's DOCX reader ignores w:fldSimple (except HYPERLINK), losing
         -- cached text such as STYLEREF/SEQ equation numbers. Unwrap unreplaced
@@ -91,8 +96,7 @@ function fields.prepare(root, format, all_fields, marker, recover_ref, recover_s
         stack[#stack].separated = true
       elseif kind == 'end' and stack[#stack] then
         local record = table.remove(stack)
-        record.replacement, record.sensitive = replacement(record)
-        sensitive = sensitive or record.sensitive or false
+        record.replacement = replacement(record)
       end
     elseif xml.is(node, 'instrText') and stack[#stack] then
       stack[#stack].instruction = stack[#stack].instruction .. xml.decode(table.concat(node.children))
@@ -140,7 +144,7 @@ function fields.prepare(root, format, all_fields, marker, recover_ref, recover_s
     node.children = children
     return node
   end
-  return rewrite(root), sensitive, unwrapped
+  return rewrite(root), unwrapped
 end
 
 return fields

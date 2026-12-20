@@ -446,6 +446,7 @@ Changed section.
     ('[]{t="listofFigures" caption-en="yes"}', "caption-en must be true or false"),
     ('[]{t="listofTables" caption-en="EN"}', "caption-en must be true or false"),
     ('[]{t="sectionBreak" pageStart="-1"}', "pageStart must be an integer"),
+    ('[]{t="sectionBreak" pageFormat="roman"}', "Unsupported DOCX sectionBreak pageFormat"),
     ('[]{t="sectionBreak" header="Text" headerLink="true"}', "conflicts with headerLink"),
     ('[]{t="sectionBreak" headerEven="Text" headerLink="true"}', "conflicts with headerLink"),
     ('[]{t="sectionBreak" footerFirst="Text" footerLink="true"}', "conflicts with footerLink"),

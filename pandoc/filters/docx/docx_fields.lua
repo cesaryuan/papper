@@ -7,6 +7,7 @@ local fields = {}
 local directory = pandoc.path.directory(PANDOC_SCRIPT_FILE)
 local attributes = dofile(pandoc.path.join {directory, '../shared/element_attributes.lua'})
 local catalog = attributes.load(pandoc.path.join {directory, '../shared/element-attributes.json'})
+fields.page_formats = attributes.page_formats(catalog)
 local formats = {
   decimal = 'Arabic', upperRoman = 'ROMAN', lowerRoman = 'roman',
   upperLetter = 'ALPHABETIC', lowerLetter = 'alphabetic',

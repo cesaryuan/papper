@@ -107,6 +107,7 @@
         "properties": {
           "kind": {"description": "分节方式，默认 nextPage；continuous 连续，oddPage 奇数页，evenPage 偶数页", "valueType": "string", "values": ["nextPage", "continuous", "oddPage", "evenPage"]},
           "pageStart": {"description": "后续节页码起始值，整数 0 到 2147483647；省略时延续页码", "valueType": "integer", "suggestions": ["1"]},
+          "pageFormat": {"description": "节页码格式，决定目录、页码引用和未指定格式的页码域如何显示；省略时保留当前格式，decimal 切回阿拉伯数字", "valueType": "string", "values": ["decimal", "upperRoman", "lowerRoman", "upperLetter", "lowerLetter", "decimalEnclosedDash", "ordinal", "cardinalText", "ordinalText", "hex"]},
           "headerLink": {"description": "是否链接前一节页眉；未提供页眉内容时默认 true；true 与任一页眉内容冲突；false 且无内容时复制所有变体", "valueType": "boolean", "values": ["true", "false"]},
           "footerLink": {"description": "是否链接前一节页脚；未提供页脚内容时默认 true；true 与任一页脚内容冲突；false 且无内容时复制所有变体", "valueType": "boolean", "values": ["true", "false"]},
           "header": {"description": "后续节的独立页眉 Markdown；空字符串清空页眉，可包含 []{t=\"pageNum\"} 或日期域", "valueType": "string", "suggestions": ["", "Section title"]},

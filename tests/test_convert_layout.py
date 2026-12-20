@@ -485,7 +485,7 @@ def test_convert_layout_snapshot_and_rebuild(
         r" PAGE \* ROMAN ", "NUMPAGES",
     ]
     assert [field.text for field in reopened.element.iter(qn("w:instrText"))] == [
-        " PAGE ", r" PAGE \* roman ",
+        " PAGE ", " PAGE ",
     ]
     with ZipFile(rebuilt) as archive:
         assert any(archive.read(name) == source_logo
@@ -499,7 +499,7 @@ def test_convert_layout_snapshot_and_rebuild(
 def test_convert_inherited_page_field_format(
     tmp_path: Path, rust_executable: Path, format_name: str,
 ) -> None:
-    """Keep inherited PAGE fields dynamic when the following section changes its numbering format."""
+    """Preserve both inherited footer fields and the section numbering used by the TOC."""
     document = Document()
     first = document.sections[0]
     first.footer.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -513,20 +513,38 @@ def test_convert_inherited_page_field_format(
     number.set(qn("w:fmt"), format_name)
     second._sectPr.append(number)
     document.add_paragraph("Following")
+    # Keep a field override even when it matches the section's current numbering.
+    add_field(document.add_paragraph("Explicit "), r" PAGE \* ROMAN ", "I")
+    add_field(document.add_paragraph("Inherited "), r" PAGE \* MERGEFORMAT ", "1")
+    # A section with only a restart returns to decimal, even after Roman front matter.
+    third = document.add_section(WD_SECTION_START.NEW_PAGE)
+    restart = third._sectPr.find(qn("w:pgNumType"))
+    del restart.attrib[qn("w:fmt")]
+    restart.set(qn("w:start"), "1")
+    document.add_paragraph("Main text")
     source = tmp_path / "inherited.docx"
     document.save(source)
     output = tmp_path / "converted"
     run_papper(rust_executable, tmp_path, "convert", str(source), "-o", str(output))
     markdown = (output / "inherited.md").read_text(encoding="utf-8")
     assert "Dormant" not in markdown
+    assert 'Explicit **[]{t="pageNum" format="upperRoman"}**' in markdown
+    assert 'Inherited **[]{t="pageNum"}**' in markdown
     rebuilt = output / "rebuilt.docx"
     run_papper(rust_executable, output, "build", "docx", "inherited.md", "--no-mathtype", "-o", str(rebuilt))
     reopened = Document(rebuilt)
-    assert len(reopened.sections) == 2
+    assert len(reopened.sections) == 3
     assert not reopened.settings.odd_and_even_pages_header_footer
     assert not any(section.different_first_page_header_footer for section in reopened.sections)
     assert reopened.sections[0].footer.paragraphs[0].text == "1"
-    assert reopened.sections[1].footer.paragraphs[0].text == ("I" if format_name == "upperRoman" else "1")
+    assert all(section.footer.is_linked_to_previous for section in reopened.sections[1:])
+    assert [node.text.strip() for node in reopened.element.iter(qn("w:instrText"))] == [r"PAGE \* ROMAN", "PAGE"]
+    numbering = [section._sectPr.find(qn("w:pgNumType")) for section in reopened.sections]
+    assert [node.get(qn("w:fmt"), "decimal") if node is not None else "decimal" for node in numbering] == [
+        "decimal", format_name, "decimal",
+    ]
+    assert numbering[2].get(qn("w:start")) == "1"
+    assert reopened.sections[2].footer.paragraphs[0].text == "1"
     assert all(section.footer.paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.CENTER
                for section in reopened.sections)
 
@@ -595,10 +613,11 @@ def test_convert_layout_in_tables_and_notes_with_pretty_xml(
     reopened = Document(rebuilt)
     assert len(reopened.sections) == 1
     assert reopened.sections[0].footer.paragraphs[0].text == ""
-    expected_instruction = r" PAGE \* roman " if note_kind == "endnote" else " PAGE "
-    assert [node.text for node in reopened.element.iter(qn("w:instrText"))] == [expected_instruction]
+    if note_kind == "endnote":
+        assert reopened.sections[0]._sectPr.find(qn("w:pgNumType")).get(qn("w:fmt")) == "lowerRoman"
+    assert [node.text for node in reopened.element.iter(qn("w:instrText"))] == [" PAGE "]
     with ZipFile(rebuilt) as archive:
-        assert [node.text for node in etree.fromstring(archive.read("word/footnotes.xml")).iter(qn("w:instrText"))] == [expected_instruction]
+        assert [node.text for node in etree.fromstring(archive.read("word/footnotes.xml")).iter(qn("w:instrText"))] == [" PAGE "]
 
 
 def test_convert_layout_retains_comprehensive_import_contract(

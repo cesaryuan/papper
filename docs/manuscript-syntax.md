@@ -143,7 +143,7 @@ papperSettings:
 This produces a bold `Draft` label followed by `- i -`, `- ii -`, and so on.
 Supported formats are `decimal`, `upperRoman`, `lowerRoman`, `upperLetter`,
 `lowerLetter`, `decimalEnclosedDash`, `ordinal`, `cardinalText`, `ordinalText`,
-and `hex`. Omit `format` to use the reference section's numbering format.
+and `hex`. Omit `format` to follow the current section's numbering format.
 Attributes use ordinary Pandoc span syntax, for example `t="pageNum"` followed
 by `format="lowerRoman"`. Format names are case-sensitive; invalid formats and
 unknown page-number attributes are errors. Read `papper guide style docx-page-layout`
@@ -535,6 +535,7 @@ This section starts on an odd page and has empty headers and footers.
 | --- | --- |
 | `kind` | `nextPage`; also accepts `continuous`, `oddPage`, and `evenPage`. Odd/even starts may leave a blank intervening page. |
 | `pageStart` | Omitted: continue the preceding section's page numbering. An integer from 0 to 2147483647 restarts this section only. Existing page-number format remains in use. |
+| `pageFormat` | Sets the page-number format for this section and following sections until changed. Omit it to keep the current format. Use `upperRoman` for I, II, III, `lowerRoman` for i, ii, iii, or `decimal` for 1, 2, 3. Also accepts `upperLetter`, `lowerLetter`, `decimalEnclosedDash`, `ordinal`, `cardinalText`, `ordinalText` and `hex`. |
 | `headerLink`, `footerLink` | Omitted: inherit the preceding section unless content is supplied. `true` inherits and cannot be combined with any corresponding content option. `false` without content creates independent copies of all three variants. With content options, supplied variants are replaced and unspecified variants continue to inherit. |
 | `header`, `footer` | Shared Markdown for all three page variants. `""` clears all variants. Individual variant options below override this shared content. |
 | `headerDefault`, `footerDefault` | Normal-page content, used on odd pages when odd/even differences are enabled. Overrides shared content; `""` clears this variant. |
@@ -545,6 +546,26 @@ This section starts on an odd page and has empty headers and footers.
 | `headerDistance`, `footerDistance` | Nonnegative distance from the physical top/bottom edge of the paper to the header/footer. Accepts `pt`, `cm`, `mm`, and `in`; numbers without units mean points. Zero is allowed. Omitted: retain the preceding section's distance. |
 | `marginTop`, `marginBottom`, `marginLeft`, `marginRight` | Nonnegative body margins for the following section. Use the same length units as `headerDistance`. Omitted sides retain the preceding section's value. |
 | `lineNumbers` | `false`, `continuous`, `restart-page`, or `restart-section`. Omitted: retain the preceding section's mode. |
+
+For Roman front matter and decimal chapters, set the format on each section
+where it changes. Use `pageStart="1"` to restart the count at each transition.
+
+```markdown
+[]{t="sectionBreak" kind="continuous" pageFormat="upperRoman" pageStart="1" footer='[]{t="pageNum"}'}
+
+# Abstract {.unnumbered}
+
+[]{t="toc" depth="3"}
+
+[]{t="sectionBreak" pageFormat="decimal" pageStart="1"}
+
+# Introduction
+```
+
+After updating the directory in Word, the abstract starts on I and the
+introduction on 1. The directory and page references use the referenced
+section's `pageFormat`. A `format` on `pageNum` overrides only that field.
+Leave it off when the footer should follow the section.
 
 Content supports the same Pandoc Markdown as `docxHeader.content` and
 `docxFooter.content`, including page, date, and custom Word fields. When neither
@@ -1858,6 +1879,7 @@ Convert also imports authored pagination and DOCX page stories:
 | Paragraph **Page break before**, including an inherited paragraph-style setting | `[]{t="pageBreak"}` before the paragraph's text |
 | Next-page, continuous, odd-page, or even-page section break | A standalone `[]{t="sectionBreak" kind="..."}` before the following section |
 | Page-number restart | `pageStart` on the corresponding section directive |
+| Section page numbering | `pageFormat` when the format changes, including a return to `decimal` after Roman front matter |
 | Current-page field in body text, tables, notes, headers, or footers | Dynamic `[]{t="pageNum"}`; supported Roman, letter, and other explicit formats are retained |
 | First section's normal header/footer | `papperSettings.docxHeader` and `papperSettings.docxFooter` in the generated YAML header |
 | Section-specific and active first/even-page stories | `headerDefault`/`headerFirst`/`headerEven` and matching footer options on the section directive |
@@ -1931,8 +1953,12 @@ Pictures share the converted media directory and its existing-file
 protection. Other Word fields in stories, such as `NUMPAGES` and `STYLEREF`, use
 `[]{t="field" instruction="..." result="..."}` with their cached display text.
 Word recalculates dynamic fields when updated; Convert does not compute page
-numbers. A supported section numbering format is reflected in inherited
-`pageNum` fields as an explicit field format.
+numbers. Convert stores section numbering in `pageFormat`. A plain `PAGE` field
+becomes `[]{t="pageNum"}` even on Roman-numbered pages. Only an explicit
+number format adds `format`. For example, `PAGE \* ROMAN` becomes
+`[]{t="pageNum" format="upperRoman"}` even when the section already uses
+uppercase Roman numerals. `MERGEFORMAT` and `CHARFORMAT` alone leave the page
+number format inherited.
 
 Automatic pagination positions saved by Word are not manual page breaks and
 are ignored. This import covers the section options described above; it does

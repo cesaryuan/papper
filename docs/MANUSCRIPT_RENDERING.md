@@ -228,7 +228,11 @@ are also mirrored onto even references. Already enabled reference modes retain
 their active variants.
 `headerDistance`/`footerDistance` are validated as nonnegative Word lengths and
 written as rounded twips in section `pgMar`, without replacing its body margins.
-Mode and distance overrides carry forward; numbering starts do not. This
+Mode, distance and `pageFormat` overrides carry forward. Numbering starts
+apply to one section. Word resolves TOC and PAGEREF page numbers from
+`w:pgNumType/@w:fmt` independently of PAGE field switches. Convert emits a
+format change when a source section returns to the implicit decimal default
+after Roman front matter. This
 mandatory finalization runs even with optional body postprocessing disabled.
 
 With native crossrefs enabled, main-caption lists without subfigures use
@@ -725,8 +729,10 @@ Import deliberately omits per-paragraph alignment markers and Div wrappers,
 including inside tables, to keep story Markdown focused on content. The first
 paragraph supplies overall alignment. Section overrides choose a shared
 alignment in default/even/first order rather than wrapping individual variants.
-Story import is cached by part and, for implicit PAGE fields, section numbering
-format. The source file is never written. Documents without imported layout
+Story import is cached by part and resolved custom STYLEREF text. A PAGE
+field without an explicit number switch follows the section at display time.
+Changing the section format alone keeps linked stories shared. The source
+file is never written. Documents without imported layout
 return their original AST without ZIP recompression or a second DOCX read.
 `docx_layout_finish.lua` runs after media renaming, removes story boundaries,
 and writes global settings and section directives using entity-escaped

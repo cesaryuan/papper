@@ -92,8 +92,11 @@ local function section(span)
   if attrs.pageStart and (not attrs.pageStart:match('^%d+$') or tonumber(attrs.pageStart) > 2147483647) then
     error('DOCX sectionBreak pageStart must be an integer between 0 and 2147483647')
   end
+  if attrs.pageFormat and not fields.page_formats[attrs.pageFormat] then
+    error('Unsupported DOCX sectionBreak pageFormat: ' .. attrs.pageFormat)
+  end
   section_count = section_count + 1
-  local record = {id = section_count, kind = kind, pageStart = attrs.pageStart,
+  local record = {id = section_count, kind = kind, pageStart = attrs.pageStart, pageFormat = attrs.pageFormat,
     headerDistance = attrs.headerDistance, footerDistance = attrs.footerDistance}
   for _, side in ipairs({'Top', 'Bottom', 'Left', 'Right'}) do
     record['margin' .. side] = attrs['margin' .. side]

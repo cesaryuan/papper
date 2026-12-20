@@ -12,6 +12,15 @@ function attributes.load(path)
   return pandoc.json.decode(source)
 end
 
+--- Use the same Word section formats for conversion, validation and editor completion.
+function attributes.page_formats(catalog)
+  local formats = {}
+  for _, name in ipairs(catalog.emptySpan.variants.sectionBreak.properties.pageFormat.values) do
+    formats[name] = true
+  end
+  return formats
+end
+
 --- Resolve canonical discriminator values and their documented aliases
 function attributes.variant(element, kind)
   if element.variants[kind] then return element.variants[kind] end

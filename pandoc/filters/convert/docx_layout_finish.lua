@@ -23,7 +23,7 @@ end
 --- Render one section's supported options in a stable, readable order.
 local function section_fragment(section, index, manifest, stories)
   local options = {'t="sectionBreak"', 'kind=' .. fields.quote(index == 1 and 'continuous' or section.kind)}
-  for _, key in ipairs({'pageStart', 'differentFirstPage', 'headerDistance', 'footerDistance',
+  for _, key in ipairs({'pageStart', 'pageFormat', 'differentFirstPage', 'headerDistance', 'footerDistance',
     'marginTop', 'marginBottom', 'marginLeft', 'marginRight', 'lineNumbers'}) do
     if section[key] ~= nil then options[#options + 1] = key .. '=' .. fields.quote(section[key]) end
   end

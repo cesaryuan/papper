@@ -43,11 +43,11 @@ Body page **[]{t="pageNum"}**
 
 Explicit override
 
-[]{t="sectionBreak" kind="continuous" pageStart="3" differentFirstPage="false" headerDistance="28.0pt" footerDistance="32.0pt" footerDefault="" footerAlignment="left"}
+[]{t="sectionBreak" kind="continuous" pageStart="3" pageFormat="lowerRoman" differentFirstPage="false" headerDistance="28.0pt" footerDistance="32.0pt" footerDefault="" footerAlignment="left"}
 
 Second section
 
-Roman page []{t="pageNum" format="lowerRoman"}
+Roman page []{t="pageNum"}
 
 []{t="sectionBreak" kind="oddPage" differentFirstPage="true" headerDistance="40.0pt" footerDistance="24.0pt" headerDefault="New normal header" headerFirst="Opening header" headerAlignment="left" footerFirst="" footerAlignment="left"}
 

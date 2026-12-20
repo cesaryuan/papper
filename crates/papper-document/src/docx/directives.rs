@@ -275,6 +275,10 @@ fn sections(
         if let Some(start) = record["pageStart"].as_str() {
             current.word("w:pgNumType").set("w:start", start);
         }
+        // TOC and PAGEREF read the section format independently of footer PAGE switches.
+        if let Some(format) = record["pageFormat"].as_str() {
+            current.word("w:pgNumType").set("w:fmt", format);
+        }
         for (key, side) in [
             ("headerDistance", "header"),
             ("footerDistance", "footer"),

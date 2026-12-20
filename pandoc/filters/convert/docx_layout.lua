@@ -193,6 +193,8 @@ local function collect_sections(body, rels, entries)
         if w and l and r and w > l + r then record.figureWidth = (w - l - r) / 20 end
       end
       record.pageStart = number and xml.attr(number, 'start') or nil
+      local previous = result[#result]
+      record.pageFormat = fields.page_format(record.format, previous and previous.format)
       for _, story in ipairs({'header', 'footer'}) do
         record.refs[story] = {}
         for _, ref in ipairs(props.children) do
@@ -380,15 +382,12 @@ function Pandoc(document)
     return table.concat(parts, '\0')
   end
 
-  --- Import one page story once per numbering format and resolved style text, remapping relationships.
-  local function import_story(part, format, section_index)
+  --- Reuse a linked story unless its resolved custom STYLEREF text changes.
+  local function import_story(part, section_index)
     if not part then return false end
-    if cache[part] then return cache[part] end
     local known_targets = style_targets[part]
-    local pre_key = known_targets
-      and (part .. ':' .. format .. ':' .. style_signature(section_index, known_targets))
-      or (part .. ':' .. format)
-    if cache[pre_key] then return cache[pre_key] end
+    local cache_key = known_targets and (part .. ':' .. style_signature(section_index, known_targets)) or part
+    if cache[cache_key] then return cache[cache_key] end
     local story = xml.parse(entries[part])
     local base_alignment = 'left'
     for _, child in ipairs(story.children) do
@@ -447,15 +446,13 @@ function Pandoc(document)
       return pandoc.write(pandoc.Pandoc({pandoc.Para {pandoc.Str(resolved)}}),
         'markdown', {wrap_text='none'}):gsub('\n+$', ''), true
     end
-    local sensitive
-    story, sensitive = fields.prepare(story, format, true, function(fragment) return marker({inline=fragment}) end,
+    story = fields.prepare(story, true, function(fragment) return marker({inline=fragment}) end,
       nil, recover_style_ref)
     prepare_paragraphs(story, styles, marker, false)
-    local cache_key = part .. ':' .. format
     if #used_targets > 0 then
       table.sort(used_targets)
       style_targets[part] = used_targets
-      cache_key = part .. ':' .. format .. ':' .. style_signature(section_index, used_targets)
+      cache_key = part .. ':' .. style_signature(section_index, used_targets)
     end
     local id = tostring(#manifest.stories + 1)
     local begin_token, end_token = marker({storyBegin=id}), marker({storyEnd=id})
@@ -473,7 +470,6 @@ function Pandoc(document)
     end
     appended[#appended + 1] = marker_paragraph(body, end_token)
     cache[cache_key], had_story = id, true
-    if not sensitive and #used_targets == 0 then cache[part] = id end
     return id
   end
 
@@ -484,26 +480,24 @@ function Pandoc(document)
       local refs = section.refs[kind]
       for variant, part in pairs(refs) do inherited[kind][variant] = part end
       if index == 1 then
-        manifest.globals[kind] = import_story(inherited[kind].default, section.format, index)
+        manifest.globals[kind] = import_story(inherited[kind].default, index)
         effective[kind].default = manifest.globals[kind]
       elseif refs.default then
-        section.stories[kind .. 'Default'] = import_story(refs.default, section.format, index)
+        section.stories[kind .. 'Default'] = import_story(refs.default, index)
       end
       if even and (index == 1 or refs.even) then
-        section.stories[kind .. 'Even'] = import_story(inherited[kind].even, section.format, index)
+        section.stories[kind .. 'Even'] = import_story(inherited[kind].even, index)
       end
       if section.differentFirstPage == 'true' and (index == 1 or not previous_first or refs.first) then
-        section.stories[kind .. 'First'] = import_story(inherited[kind].first, section.format, index)
+        section.stories[kind .. 'First'] = import_story(inherited[kind].first, index)
       end
-      -- An inherited PAGE field follows the new section's numbering format, and an inherited
-      -- non-Heading STYLEREF follows the new section's matching heading text.
+      -- Word resolves PAGE in each section without needing an independent header or footer.
       if index > 1 then
-        local format_changed = section.format ~= sections[index - 1].format
         for variant, suffix in pairs({default='Default', even='Even', first='First'}) do
           local part = inherited[kind][variant]
-          if part and (format_changed or style_targets[part])
+          if part and style_targets[part]
             and (variant == 'default' or (variant == 'even' and even) or (variant == 'first' and section.differentFirstPage == 'true')) then
-            local id = import_story(part, section.format, index)
+            local id = import_story(part, index)
             if id ~= effective[kind][variant] then section.stories[kind .. suffix] = id end
           end
         end
@@ -517,7 +511,6 @@ function Pandoc(document)
   end
 
   local rewritten, section_index, border_count, refs_count, xml_changed = {}, 1, 0, 0, false
-  local note_formats = {footnote={}, endnote={}}
   for index, node in ipairs(body.children) do
     if type(node) == 'table' and not xml.is(node, 'sectPr') then
       if starts_zotero_bibliography(node) then
@@ -525,17 +518,8 @@ function Pandoc(document)
         refs_count = refs_count + 1
         rewritten[#rewritten + 1] = marker_paragraph(body, marker({refs=true}))
       end
-      xml.walk(node, function(child)
-        for _, kind in ipairs({'footnote', 'endnote'}) do
-          if xml.is(child, kind .. 'Reference') then
-            local id = xml.attr(child, 'id')
-            if id then note_formats[kind][id] = sections[section_index].format end
-          end
-        end
-      end)
       local did_unwrap
-      node, _, did_unwrap = fields.prepare(node, sections[section_index].format, false,
-        body_field_marker, recover_reference)
+      node, did_unwrap = fields.prepare(node, false, body_field_marker, recover_reference)
       if did_unwrap then xml_changed = true end
       border_count = border_count + prepare_paragraphs(node, styles, marker, true)
     end
@@ -551,11 +535,8 @@ function Pandoc(document)
       local notes = xml.parse(entries[part])
       for index, note in ipairs(notes.children) do
         if xml.is(note, kind) then
-          -- PAGE fields in notes use the section containing the note reference,
-          -- including Roman-numbered preliminary matter.
           local did_unwrap
-          notes.children[index], _, did_unwrap = fields.prepare(note, note_formats[kind][xml.attr(note, 'id')] or 'decimal',
-            false, body_field_marker, recover_reference)
+          notes.children[index], did_unwrap = fields.prepare(note, false, body_field_marker, recover_reference)
           if did_unwrap then xml_changed = true end
         end
       end
@@ -564,7 +545,8 @@ function Pandoc(document)
     end
   end
   local first = sections[1]
-  manifest.initial = had_story or #sections > 1 or first.pageStart ~= nil or first.differentFirstPage == 'true'
+  manifest.initial = had_story or #sections > 1 or first.pageStart ~= nil or first.pageFormat ~= nil
+    or first.differentFirstPage == 'true'
   if serial == 0 and not manifest.initial and not xml_changed then return document end
   local has_layout = manifest.initial or serial > #references + border_count + refs_count
   if has_layout then manifest.emptyToken = marker({empty=true}) end
