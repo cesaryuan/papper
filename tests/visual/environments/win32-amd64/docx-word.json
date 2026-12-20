@@ -1,5 +1,5 @@
 {
-  "source_commit": "900bc39fdc745f6384aba8c9fea688f97430b646",
+  "source_commit": "bcc47e4d7fd691c8f87e5e7a222230782bb2e9c6",
   "environment": {
     "platform": "win32",
     "architecture": "amd64",
@@ -7,8 +7,8 @@
     "word": {
       "word_version": "16.0",
       "word_build": "16.0.20625",
-      "word_file_version": "16.0.20625.20174",
-      "word_sha256": "26cb68eb67df011f3e29e555a69701e0198462a7f9f1cdb62d40d144a8925d60",
+      "word_file_version": "16.0.20625.20232",
+      "word_sha256": "78c3c4cf474d8c7c6768728f2e6dedddd49f26f450fd5935bddf3655e73f1447",
       "active_printer": "HP9A1E06.lan (HP LaserJet Pro MFP 4104)",
       "ui_language": 2052,
       "print_hidden_text": false,
