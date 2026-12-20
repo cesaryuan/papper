@@ -1927,6 +1927,7 @@ Convert also imports authored pagination and DOCX page stories:
 | First section's normal header/footer | `papperSettings.docxHeader` and `papperSettings.docxFooter` in the generated YAML header |
 | Section-specific and active first/even-page stories | `headerDefault`/`headerFirst`/`headerEven` and matching footer options on the section directive |
 | Body margins and line numbering | `papperSettings.docxPageMargins` and `papperSettings.docxShowLineNumbers` for the first section; later differences use `sectionBreak` |
+| Uniformly centered heading level | `papperSettings.docxStyle` sets `alignment: center` for `标题 N` (Chinese) or `Heading N` when every non-empty heading at level `N` is centered |
 | Decimal heading outlines, such as `第 1 章`, `1.1`, and `1.1.1` | Heading numbering metadata when the source chapters share a supported format |
 
 Convert preserves dynamic Word heading references in headers when it can

@@ -248,7 +248,7 @@ Duplicate caption numbers, unknown targets, and mentions without a reference cue
 
 When Han characters account for at least 60% of the letters and numbers in the body and notes, import adds `lang: zh-CN` to the Markdown header. Empty and picture-only documents receive no automatic language tag.
 
-Supported manual page breaks, section breaks, page-number fields, headers, and footers can also be recovered. See the [manuscript guide](manuscript-syntax.md#importing-word-documents) for supported options and examples. Word recalculates dynamic fields when updated; import does not calculate page numbers.
+Supported manual page breaks, section breaks, page-number fields, headers, and footers can also be recovered. When every non-empty heading at a given outline level is centered (either via its style or direct paragraph alignment), import records `alignment: center` for that heading style (`标题 N` in Chinese documents, `Heading N` otherwise) under `papperSettings.docxStyle`. See the [manuscript guide](manuscript-syntax.md#importing-word-documents) for supported options and examples. Word recalculates dynamic fields when updated; import does not calculate page numbers.
 
 Navigation links and table-of-contents bookmarks are cleaned up while retaining their visible text and page numbers.
 

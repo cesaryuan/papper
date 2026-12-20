@@ -734,13 +734,18 @@ fn merge_docx_styles(
     let mut merged = base.clone();
     for (key, value) in overrides {
         let aliases = crate::style_values::candidate_style_names_for(key);
-        let existing_key = merged.keys().find(|candidate| {
-            *candidate == key
-                || (!aliases.is_empty()
-                    && aliases
+        let existing_key = merged
+            .keys()
+            .find(|candidate| {
+                *candidate == key
+                    || aliases
                         .iter()
-                        .any(|alias| alias.eq_ignore_ascii_case(candidate)))
-        }).cloned();
+                        .any(|alias| alias.eq_ignore_ascii_case(candidate))
+                    || crate::style_values::candidate_style_names_for(candidate)
+                        .iter()
+                        .any(|alias| alias.eq_ignore_ascii_case(key))
+            })
+            .cloned();
         let next = match (
             existing_key.as_deref().and_then(|k| merged.get(k)),
             value,

@@ -215,6 +215,63 @@ local function collect_sections(body, rels, entries)
   return result
 end
 
+--- Resolve a paragraph's Word outline level (1..9) from outlineLvl or built-in Heading styles.
+local function heading_level(paragraph, styles)
+  local outline_node = property(paragraph, 'outlineLvl', styles)
+  local level = outline_node and tonumber(xml.attr(outline_node, 'val'))
+  if level and level >= 0 and level < 9 then return level + 1 end
+  local style_node = xml.child(xml.child(paragraph, 'pPr'), 'pStyle')
+  local style = style_node and styles[xml.attr(style_node, 'val')] or nil
+  local seen = {}
+  while style and not seen[style] do
+    seen[style] = true
+    local name_node = xml.child(style, 'name')
+    local name = name_node and xml.attr(name_node, 'val') or ''
+    local matched = name:lower():match('^heading%s+([1-9])$') or name:match('^标题%s*([1-9])$')
+    if matched then return tonumber(matched) end
+    local parent = xml.child(style, 'basedOn')
+    style = parent and styles[xml.attr(parent, 'val')] or nil
+  end
+  return nil
+end
+
+--- Record centered alignment in papperSettings.docxStyle when every non-empty heading at a level is centered.
+local function import_heading_alignments(meta, body, styles)
+  local counts, centered = {}, {}
+  for _, paragraph in ipairs(body.children) do
+    if xml.is(paragraph, 'p') and xml.text(paragraph):match('%S') then
+      local level = heading_level(paragraph, styles)
+      if level then
+        counts[level] = (counts[level] or 0) + 1
+        local jc = property(paragraph, 'jc', styles)
+        if jc and xml.attr(jc, 'val') == 'center' then
+          centered[level] = (centered[level] or 0) + 1
+        end
+      end
+    end
+  end
+  local lang = meta.lang and pandoc.utils.stringify(meta.lang):lower() or ''
+  local prefix = lang:match('^zh') and '标题 ' or 'Heading '
+  local docx_style = nil
+  for level = 1, 9 do
+    if counts[level] and counts[level] > 0 and centered[level] == counts[level] then
+      if not docx_style then
+        local settings = meta.papperSettings or {}
+        docx_style = settings.docxStyle or {}
+        settings.docxStyle = docx_style
+        meta.papperSettings = pandoc.MetaMap(settings)
+      end
+      local style_name = prefix .. tostring(level)
+      local entry = docx_style[style_name] or {}
+      entry.alignment = pandoc.MetaString('center')
+      docx_style[style_name] = pandoc.MetaMap(entry)
+    end
+  end
+  if docx_style then
+    meta.papperSettings.docxStyle = pandoc.MetaMap(docx_style)
+  end
+end
+
 --- Put document defaults in YAML and retain changes at later section boundaries.
 local function import_page_settings(meta, sections)
   local settings = meta.papperSettings or {}
@@ -337,14 +394,13 @@ function Pandoc(document)
   local styles = styles_from(entries['word/styles.xml'])
   local section_styles = collect_section_style_texts(body, sections, styles)
   import_page_settings(document.meta, sections)
+  import_heading_alignments(document.meta, body, styles)
   local numbered = outline.import(document.meta, body, entries['word/numbering.xml'], function(paragraph, name)
     return property(paragraph, name, styles)
   end)
   local references = {}
   local heading_bookmarks = heading_refs.bookmarks(body, function(paragraph)
-    local outline = property(paragraph, 'outlineLvl', styles)
-    local level = outline and tonumber(xml.attr(outline, 'val'))
-    return level and level >= 0 and level < 9 and level + 1 or nil
+    return heading_level(paragraph, styles)
   end)
   --- Select Word fields that refer to a heading's number in the main document.
   local function recover_reference(record)

@@ -753,3 +753,65 @@ def test_convert_resolves_custom_styleref_per_section_and_keeps_fldsimple(
     section_lines = [line for line in markdown.splitlines() if line.startswith('[]{t="sectionBreak"')]
     assert any('headerDefault="**Abstract**"' in line for line in section_lines)
     assert any('headerDefault="**目 录**"' in line for line in section_lines)
+
+
+def test_convert_detects_uniformly_centered_heading_levels_and_rebuilds(
+    tmp_path: Path, rust_executable: Path,
+) -> None:
+    """Emit centered heading styles under papperSettings.docxStyle only when every heading at a level is centered."""
+    # Chinese document: all level-1 headings centered (one via style, one via direct alignment;
+    # plus a blank Heading 1 paragraph that should be ignored), level-2 mixed, level-3 all centered.
+    zh_doc = Document()
+    zh_doc.styles["Heading 1"].paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    zh_doc.add_paragraph("摘 要", style="Heading 1")
+    zh_doc.add_paragraph("", style="Heading 1")
+    h1_custom = zh_doc.styles.add_style("无编号章标题", WD_STYLE_TYPE.PARAGRAPH)
+    h1_custom.base_style = zh_doc.styles["Heading 1"]
+    zh_doc.add_paragraph("结 论", style=h1_custom)
+    h2_a = zh_doc.add_paragraph("第一节 居中子标题", style="Heading 2")
+    h2_a.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    zh_doc.add_paragraph("第二节 左对齐子标题", style="Heading 2")
+    h3 = zh_doc.add_paragraph("三级居中标题", style="Heading 3")
+    h3.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    zh_doc.add_paragraph("这是一段中文正文内容，用于确保文档被识别为中文稿件并应用中文默认样式。")
+    zh_source = tmp_path / "centered-zh.docx"
+    zh_doc.save(zh_source)
+
+    zh_out = tmp_path / "out-zh"
+    run_papper(rust_executable, tmp_path, "convert", str(zh_source), "-o", str(zh_out))
+    zh_md = (zh_out / "centered-zh.md").read_text(encoding="utf-8")
+    zh_meta = yaml.safe_load(zh_md[4:].split("\n---\n", 1)[0])
+    assert zh_meta["papperSettings"]["docxStyle"] == {
+        "标题 1": {"alignment": "center"},
+        "标题 3": {"alignment": "center"},
+    }
+
+    zh_rebuilt = tmp_path / "rebuilt-zh.docx"
+    run_papper(rust_executable, zh_out, "build", "docx", "centered-zh.md", "-o", str(zh_rebuilt), "--no-mathtype")
+    rebuilt_doc = Document(zh_rebuilt)
+    assert rebuilt_doc.styles["Heading 1"].paragraph_format.alignment == WD_ALIGN_PARAGRAPH.CENTER
+    assert rebuilt_doc.styles["Heading 2"].paragraph_format.alignment != WD_ALIGN_PARAGRAPH.CENTER
+    assert rebuilt_doc.styles["Heading 3"].paragraph_format.alignment == WD_ALIGN_PARAGRAPH.CENTER
+
+    # English document: uses Heading N keys and merges cleanly with bundled defaults on rebuild.
+    en_doc = Document()
+    h1 = en_doc.add_paragraph("Introduction", style="Heading 1")
+    h1.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    en_doc.add_paragraph("Background", style="Heading 2")
+    en_doc.add_paragraph("This is English body text for verifying Heading 1 alignment detection.")
+    en_source = tmp_path / "centered-en.docx"
+    en_doc.save(en_source)
+
+    en_out = tmp_path / "out-en"
+    run_papper(rust_executable, tmp_path, "convert", str(en_source), "-o", str(en_out))
+    en_md = (en_out / "centered-en.md").read_text(encoding="utf-8")
+    en_meta = yaml.safe_load(en_md[4:].split("\n---\n", 1)[0])
+    assert en_meta["papperSettings"]["docxStyle"] == {
+        "Heading 1": {"alignment": "center"},
+    }
+
+    en_rebuilt = tmp_path / "rebuilt-en.docx"
+    run_papper(rust_executable, en_out, "build", "docx", "centered-en.md", "-o", str(en_rebuilt), "--no-mathtype")
+    rebuilt_en = Document(en_rebuilt)
+    assert rebuilt_en.styles["Heading 1"].paragraph_format.alignment == WD_ALIGN_PARAGRAPH.CENTER
+    assert rebuilt_en.styles["Heading 2"].paragraph_format.alignment != WD_ALIGN_PARAGRAPH.CENTER
