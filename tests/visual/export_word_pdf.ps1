@@ -32,6 +32,17 @@ function Get-WordApplication {
     }
 }
 
+function Get-OpenWordDocumentPaths {
+    # Word can retain the last closed test copy in Documents until another file opens.
+    # Exclude only our windowless read-only copies. Keep hidden user documents protected.
+    param($Word)
+    foreach ($item in $Word.Documents) {
+        if ($item.Name -match '^word-owned-[0-9a-f]{32}\.docx$' -and
+            $item.ReadOnly -and $item.Windows.Count -eq 0) { continue }
+        [string]$item.FullName
+    }
+}
+
 function Get-WordEnvironment {
     # Printer metrics, Word build and print options can alter pagination/pixels.
     param($Word)
@@ -133,7 +144,7 @@ function New-WordVisualCopy {
 
 try {
     $application = Get-WordApplication
-    $before = @($application.Documents | ForEach-Object { [string]$_.FullName })
+    $before = @(Get-OpenWordDocumentPaths $application)
     $environment = Get-WordEnvironment $application
     if ($request.mode -eq 'export') {
         $source = [IO.Path]::GetFullPath([string]$request.source)
@@ -173,7 +184,7 @@ try {
     } elseif ($request.mode -ne 'probe') {
         throw "Unknown Word request mode: $($request.mode)"
     }
-    $after = @($application.Documents | ForEach-Object { [string]$_.FullName })
+    $after = @(Get-OpenWordDocumentPaths $application)
     # New user documents opened during a run are fine; pre-existing documents
     # must still be open. This also handles Word starting with no open documents.
     if (@($before | Where-Object { $after -notcontains $_ }).Count -ne 0) {
