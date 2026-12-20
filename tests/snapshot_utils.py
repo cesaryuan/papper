@@ -18,7 +18,7 @@ _VOLATILE_DOCX_TAGS = {"created", "modified"}
 _VOLATILE_DOCX_ATTRIBUTES = {"rsidR", "rsidRPr", "rsidP", "rsidDel", "rsidSect"}
 _WORD_NAMESPACE = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _CACHE_FILENAME_HASH = re.compile(
-    r"(__PAPPER_CACHE__/svg-(?:png|embedded)/[^\"<>]*?)-[0-9a-f]{12}(?=\.(?:png|svg)\b)"
+    r"(__PAPPER_CACHE__/svg-(?:png|embedded)/[^\"<>]*?)-[0-9a-f]{12}(?=(?:\.w-\d+)?\.(?:png|svg)\b)"
 )
 
 

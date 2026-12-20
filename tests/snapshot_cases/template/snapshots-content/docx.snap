@@ -3988,7 +3988,7 @@
       "<a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">",
       "<pic:pic>",
       "<pic:nvPicPr>",
-      "<pic:cNvPr descr=\"__PAPPER_CACHE__/svg-png/subfigure-svg-layout-example-__SOURCE_PATH_HASH__.png\" id=\"34\" name=\"Picture\">",
+      "<pic:cNvPr descr=\"__PAPPER_CACHE__/svg-png/subfigure-svg-layout-example-__SOURCE_PATH_HASH__.w-2700.png\" id=\"34\" name=\"Picture\">",
       "</pic:cNvPr>",
       "<pic:cNvPicPr>",
       "<a:picLocks noChangeArrowheads=\"1\" noChangeAspect=\"1\">",
@@ -5777,8 +5777,8 @@
     "size": 34994
   },
   "word/media/rId32.png": {
-    "sha256": "37c80a451f4d98f59ad8e9c27ce58e3abd8bde03b6223069e33817103a1af867",
-    "size": 180544
+    "sha256": "cbfc088fb6c0015fe3d2c8bdb05635e43e8d1a7b1a3509b4b8b80cf1297a0f36",
+    "size": 171119
   },
   "word/media/rId36.png": {
     "sha256": "36cf62ef0a5ad7aedca181fbfe622a587b0998ac9dcc13093bee54ec9cdc66ab",
