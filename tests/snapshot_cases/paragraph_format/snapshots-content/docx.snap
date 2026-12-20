@@ -564,6 +564,8 @@
       "<w:rPr>",
       "<w:rStyle w:val=\"af\">",
       "</w:rStyle>",
+      "<w:rFonts w:ascii=\"Times New Roman\" w:eastAsia=\"Times New Roman\" w:hAnsi=\"Times New Roman\">",
+      "</w:rFonts>",
       "<w:b w:val=\"0\">",
       "</w:b>",
       "<w:bCs w:val=\"0\">",
