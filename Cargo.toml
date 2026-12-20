@@ -34,7 +34,7 @@ percent-encoding = "2.3"
 mime_guess = "2.0"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_Storage_FileSystem"] }
 mathtype-rust = { path = "scripts/mathtype-rust", default-features = false }
-latex2wmf = { git = "https://github.com/cesaryuan/latex2wmf", rev = "49130c171ce1d8ab188c8788ea4f13bf4f99c5f3" }
+latex2wmf = { git = "https://github.com/cesaryuan/latex2wmf", rev = "e9023c992881d322e9581266ca1ccac3da19df71" }
 mitex-spec-gen = { git = "https://github.com/mitex-rs/mitex", tag = "0.2.7" }
 toml = "0.8.23"
 sha1 = "0.10"

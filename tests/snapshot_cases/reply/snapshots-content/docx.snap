@@ -1337,10 +1337,10 @@
       "</w:r>",
       "<w:r>",
       "<w:rPr>",
-      "<w:position w:val=\"-2\">",
+      "<w:position w:val=\"-6\">",
       "</w:position>",
       "</w:rPr>",
-      "<w:object w14:anchorId=\"5FA61A83\" w:dxaOrig=\"142\" w:dyaOrig=\"190\">",
+      "<w:object w14:anchorId=\"5FA61A83\" w:dxaOrig=\"142\" w:dyaOrig=\"300\">",
       "<v:shapetype coordsize=\"21600,21600\" filled=\"f\" id=\"_x0000_t75\" path=\"m@4@5l@4@11@9@11@9@5xe\" stroked=\"f\" o:preferrelative=\"t\" o:spt=\"75\">",
       "<v:stroke joinstyle=\"miter\">",
       "</v:stroke>",
@@ -1375,7 +1375,7 @@
       "<o:lock aspectratio=\"t\" v:ext=\"edit\">",
       "</o:lock>",
       "</v:shapetype>",
-      "<v:shape id=\"_x0000_i3002\" style=\"width:7.1pt;height:9.5pt\" type=\"#_x0000_t75\" o:ole=\"\">",
+      "<v:shape id=\"_x0000_i3002\" style=\"width:7.1pt;height:15pt\" type=\"#_x0000_t75\" o:ole=\"\">",
       "<v:imagedata r:id=\"rId17\" o:title=\"\">",
       "</v:imagedata>",
       "</v:shape>",
@@ -1618,7 +1618,7 @@
     "size": 5674
   },
   "word/media/mathtype_formula_2.wmf": {
-    "sha256": "d203377b0e817e2d63cb5456ad7365ac760b27e3338d899ab6228b43c7ae1844",
+    "sha256": "1a7c2aa378319b2ff24ed1be2dd32cab095f69b0f1cda7af9d9c3e2e36b2aefd",
     "size": 494
   },
   "word/media/rId11.svg": {
