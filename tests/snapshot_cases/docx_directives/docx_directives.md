@@ -9,7 +9,7 @@ papperSettings:
 ---
 
 ::: {t="toc" title="Research contents" depth="2"}
-**Methods** 1
+**Methods 研究方法** 1
 
 Results 4
 :::
@@ -24,7 +24,7 @@ Date: **[]{t="date"}**. Page: *[]{t="pageNum" format="lowerRoman"}*.
 
 []{t="sectionBreak" pageStart="1" header="**Methods header**" footer='Section page []{t="pageNum"}' headerAlignment="left" footerAlignment="right"}
 
-# Methods {#sec:methods}
+# Methods 研究方法 {#sec:methods}
 
 ![Primary figure](../crossrefs/figure.svg){#fig:primary width=30% caption-en="Translated primary figure"}
 
@@ -44,7 +44,7 @@ Combined panels
 
 : Measurements {#tbl:measurements caption-en="Translated measurements"}
 
-## Details {#sec:details}
+## Details 实验细节 {#sec:details}
 
 Before the page break. []{t="pageBreak"} After the page break.
 

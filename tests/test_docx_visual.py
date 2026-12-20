@@ -136,6 +136,26 @@ def assert_panel_directory_targets(rendered: pymupdf.Document) -> None:
         assert directory_rows == [caption_pages] * 3, (caption, directory_rows, caption_pages)
 
 
+def assert_word_directory_fonts(rendered: pymupdf.Document) -> None:
+    """Check the fonts Word actually used for linked entries after updating the directories."""
+    # Restrict matches to rows with dot leaders on the directory page. Body headings
+    # can still use SimHei when Hyperlink incorrectly forces the TOC text to SimSun.
+    rows = [
+        line["spans"] for block in rendered[0].get_text("dict")["blocks"]
+        for line in block.get("lines", [])
+        if any("..." in span["text"] for span in line["spans"])
+    ]
+    for label, family in (
+        ("研究方法", "SimHei"), ("实验细节", "SimHei"),
+        ("Methods", "TimesNewRomanPS"), ("Details", "TimesNewRomanPS"),
+        ("中文双语图", "SimSun"), ("中文双语表", "SimSun"),
+    ):
+        fonts = {span["font"] for row in rows for span in row if label in span["text"]}
+        assert fonts and all(font.startswith(family) for font in fonts), (
+            f"Word directory entry {label!r} expected {family}, found {sorted(fonts)}"
+        )
+
+
 @pytest.mark.visual
 @pytest.mark.parametrize("case_name", [*CASES, "reply"], scope="module")
 def test_docx_render_matches_visual_snapshot(
@@ -222,6 +242,7 @@ def test_docx_render_matches_visual_snapshot(
         # Check real Word output as well as pixels: a stable placeholder image
         # must not become the baseline when directory updating silently fails.
         with pymupdf.open(output.parent / "word-render/export-2/rendered.pdf") as rendered:
+            assert_word_directory_fonts(rendered)
             text = '\n'.join(page.get_text() for page in rendered)
             assert 'Update field in Word.' not in text
             assert '2000-01-02' in text
