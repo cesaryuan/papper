@@ -6,6 +6,12 @@ papperSettings:
   docxHeader:
     alignment: left
     content: "![Original description](media/image1.png \"Header\"){width=\"2in\" height=\"1in\" crop-bottom=\"25\"}"
+  docxPageMargins:
+    bottom: 72.0pt
+    left: 90.0pt
+    right: 90.0pt
+    top: 72.0pt
+  docxShowLineNumbers: false
 ---
 []{t="sectionBreak" kind="continuous" differentFirstPage="false" headerDistance="36.0pt" footerDistance="36.0pt"}
 
