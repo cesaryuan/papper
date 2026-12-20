@@ -272,8 +272,11 @@ $$ {{#eq:example}}
             fixed = document.xpath("//w:tbl[.//w:t='Fixed']", namespaces=ns)[0]
             assert fixed.find("w:tblPr/w:tblLayout", ns).get(f"{{{ns['w']}}}type") == "fixed"
             layout = document.xpath("//w:tbl[w:tblPr/w:tblStyle/@w:val='TableSubfigure']", namespaces=ns)[0]
+            assert not document.xpath("//w:tblStyle[@w:val='FigureTable']", namespaces=ns)
             assert layout.find("w:tblPr/w:tblW", ns).get(f"{{{ns['w']}}}w") == "4900"
             assert layout.find("w:tblPr/w:tblLayout", ns).get(f"{{{ns['w']}}}type") == "fixed"
+            grid_cols = [int(w) for w in layout.xpath("./w:tblGrid/w:gridCol/@w:w", namespaces=ns)]
+            assert len(grid_cols) == 2 and all(w > 3960 for w in grid_cols)
             # Defaults must not resize crossref's three-column equation layout.
             equation = document.xpath("//w:tbl[.//m:oMath]", namespaces={**ns, "m": "http://schemas.openxmlformats.org/officeDocument/2006/math"})[0]
             assert equation.find("w:tblPr/w:tblLayout", ns).get(f"{{{ns['w']}}}type") == "fixed"

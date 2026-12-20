@@ -359,6 +359,8 @@ fn postprocess_package(
     lists::bracketed(package, &mut document, &mut styles)?;
     tables::convert_table_text_styles(&mut document, &styles);
     tables::equation_metadata(&mut document);
+    // Unwrap Pandoc's 1x1 FigureTable around TableSubfigure before table_metadata indexes tables.
+    tables::normalize_subfigure_tables(&mut document);
     let equation_terms_tables = tables::table_metadata(&mut document, &styles)?;
     captions::keep_groups(&mut document, &styles);
     tables::format_equations(&mut document);

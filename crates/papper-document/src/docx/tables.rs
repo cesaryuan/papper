@@ -682,6 +682,174 @@ fn indices(text: &str) -> Result<Vec<usize>> {
     Ok(values)
 }
 
+/// Check whether a table has the given `w:tblStyle` value.
+fn table_style_is(table: &Element, style_name: &str) -> bool {
+    table
+        .child("w:tblPr")
+        .and_then(|pr| pr.child("w:tblStyle"))
+        .and_then(|style| style.attr("w:val"))
+        == Some(style_name)
+}
+
+/// Return true when a paragraph contains no visible runs, drawings, math, links, or bookmarks.
+fn is_empty_wrapper_paragraph(element: &Element) -> bool {
+    element.name == "w:p"
+        && element.elements().all(|child| child.name == "w:pPr")
+        && element.direct_text().trim().is_empty()
+}
+
+/// Extract an inner `TableSubfigure` when Pandoc wrapped it in a single-cell `FigureTable`.
+fn unwrap_figure_table(table: &mut Element) -> Option<Element> {
+    if !table_style_is(table, "FigureTable") {
+        return None;
+    }
+    let mut rows = table.elements_mut().filter(|child| child.name == "w:tr");
+    let row = rows.next()?;
+    if rows.next().is_some() {
+        return None;
+    }
+    let mut cells = row.elements_mut().filter(|child| child.name == "w:tc");
+    let cell = cells.next()?;
+    if cells.next().is_some() {
+        return None;
+    }
+    let mut subfigure_index = None;
+    for (index, node) in cell.children.iter().enumerate() {
+        let Node::Element(child) = node else {
+            continue;
+        };
+        if child.name == "w:tcPr" || is_empty_wrapper_paragraph(child) {
+            continue;
+        }
+        if child.name == "w:tbl"
+            && table_style_is(child, "TableSubfigure")
+            && subfigure_index.is_none()
+        {
+            subfigure_index = Some(index);
+        } else {
+            return None;
+        }
+    }
+    let index = subfigure_index?;
+    match cell.children.remove(index) {
+        Node::Element(inner) => Some(inner),
+        _ => None,
+    }
+}
+
+/// Rescale a `TableSubfigure` grid and cell widths to the document's real text width.
+/// Pandoc computes image extents from the actual page width (`envPrintWidth`) while
+/// hardcoding `7920 dxa` (`5.5 in`) for table grids, which clips full-width subfigures.
+fn resize_subfigure_table(table: &mut Element, text_width_dxa: i64) {
+    let target_total_dxa = match table
+        .child("w:tblPr")
+        .and_then(|pr| pr.child("w:tblW"))
+        .and_then(|w| Some((w.attr("w:type")?, w.attr("w:w")?.parse::<i64>().ok()?)))
+    {
+        Some(("pct", pct)) if (1..=5000).contains(&pct) => (text_width_dxa * pct + 2500) / 5000,
+        _ => text_width_dxa,
+    };
+    let existing: Vec<i64> = table
+        .child("w:tblGrid")
+        .map(|grid| {
+            grid.elements()
+                .filter(|col| col.name == "w:gridCol")
+                .map(|col| {
+                    col.attr("w:w")
+                        .and_then(|val| val.parse::<i64>().ok())
+                        .unwrap_or(0)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let col_count = if !existing.is_empty() {
+        existing.len()
+    } else {
+        table
+            .elements()
+            .find(|child| child.name == "w:tr")
+            .map(|row| row.elements().filter(|c| c.name == "w:tc").count())
+            .unwrap_or(0)
+    };
+    if col_count == 0 {
+        return;
+    }
+    let existing_sum: i64 = existing.iter().sum();
+    let mut widths = Vec::with_capacity(col_count);
+    let mut assigned = 0_i64;
+    for index in 0..col_count {
+        let col_width = if index + 1 == col_count {
+            (target_total_dxa - assigned).max(1)
+        } else if existing_sum > 0 && existing.get(index).copied().unwrap_or(0) > 0 {
+            ((target_total_dxa * existing[index] + existing_sum / 2) / existing_sum).max(1)
+        } else {
+            (target_total_dxa / col_count as i64).max(1)
+        };
+        assigned += col_width;
+        widths.push(col_width);
+    }
+
+    let grid = table.word("w:tblGrid");
+    grid.children.clear();
+    for &col_width in &widths {
+        grid.push(Element::with_attrs(
+            "w:gridCol",
+            &[("w:w", &col_width.to_string())],
+        ));
+    }
+
+    for row in table.elements_mut().filter(|row| row.name == "w:tr") {
+        let mut column = 0usize;
+        for cell in row.elements_mut().filter(|cell| cell.name == "w:tc") {
+            let span = cell
+                .child("w:tcPr")
+                .and_then(|pr| pr.child("w:gridSpan"))
+                .and_then(|s| s.attr("w:val"))
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(1);
+            let end = (column + span).min(widths.len());
+            if column < end {
+                let cell_width: i64 = widths[column..end].iter().sum();
+                let tc_w = cell.word("w:tcPr").word("w:tcW");
+                tc_w.set("w:type", "dxa");
+                tc_w.set("w:w", cell_width.to_string());
+            }
+            column += span;
+        }
+    }
+}
+
+/// Unwrap redundant single-cell `FigureTable` wrappers around `TableSubfigure` tables
+/// and rescale subfigure grids to the actual section text width.
+pub(crate) fn normalize_subfigure_tables(document: &mut Element) {
+    let text_width_dxa = document_text_width_dxa(document);
+    let Some(body) = document.child_mut("w:body") else {
+        return;
+    };
+    normalize_subfigure_tables_in(body, text_width_dxa);
+}
+
+/// Recursively unwrap `FigureTable` wrappers and rescale `TableSubfigure` tables in place.
+fn normalize_subfigure_tables_in(container: &mut Element, text_width_dxa: i64) {
+    for node in &mut container.children {
+        let Node::Element(element) = node else {
+            continue;
+        };
+        if element.name == "w:tbl" {
+            if let Some(mut inner) = unwrap_figure_table(element) {
+                resize_subfigure_table(&mut inner, text_width_dxa);
+                *element = inner;
+                continue;
+            }
+            if table_style_is(element, "TableSubfigure") {
+                resize_subfigure_table(element, text_width_dxa);
+                continue;
+            }
+        }
+        normalize_subfigure_tables_in(element, text_width_dxa);
+    }
+}
+
 /// Apply explicit table attributes, including markers inside nested layout tables.
 /// Returns the 0-based pre-order indices of `equation_terms` tables for optional post-MathType sizing.
 pub(crate) fn table_metadata(document: &mut Element, styles: &Element) -> Result<BTreeSet<usize>> {
