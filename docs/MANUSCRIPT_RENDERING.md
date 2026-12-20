@@ -406,8 +406,11 @@ cells; its definition and inheritance are preserved.
 The shared
 [`subfigure_layout_styles.lua`](../pandoc/filters/shared/subfigure_layout_styles.lua)
 marks tables inside subfigure groups, including nested tables, with
-`TableSubfigure`. HTML keeps `data-custom-style="TableSubfigure"` so subfigure
-layouts can remove ordinary table borders and cell padding.
+`TableSubfigure`, scales lone-panel widths in trailing-short rows relative to
+their column width, and pads short rows with empty cells so DOCX and HTML keep
+uniform panel sizing across uneven-row grids. HTML keeps
+`data-custom-style="TableSubfigure"` so subfigure layouts can remove ordinary
+table borders and cell padding.
 
 ## Equations and Revision Markers
 

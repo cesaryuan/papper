@@ -167,11 +167,15 @@ the original English letter stays in the editable English text. Figure tables
 whose captions cannot be matched unambiguously remain intact.
 
 Use `papper convert paper.docx -o converted --subfigure-svg` (also `--svg`) to
-export all recognized groups as editable combination figures. Even without
-`--subfigure-svg`, uneven-row grids (such as a two-column figure whose final
-row contains only one panel) automatically fall back to editable SVGs so their
-original multi-column layout is preserved instead of being flattened into a
-single column. A group with ID
+export all recognized groups as editable combination figures. Without
+`--subfigure-svg`, trailing-short grids (such as `2+2+...+1`, where every row
+occupies a left-aligned prefix with no more panels than the first row) remain in
+Markdown `subfigGrid` so long multi-row figures can still split across Word
+pages. Layouts that `subfigGrid` cannot represent directly (such as a later row
+wider than the first row like `1+2`, horizontally merged panels, or leading
+empty column gaps) automatically fall back to editable SVGs so their original
+multi-column layout is preserved instead of being flattened into a single
+column. A group with ID
 `fig:comparison` produces `converted/media/subfigure-comparison.svg`. The SVG
 links to the source pictures in the same directory. Keep `media/` together when moving the manuscript.
 New SVG layouts use 4 pt between panels, 6 pt between rows, and 2 pt of padding.

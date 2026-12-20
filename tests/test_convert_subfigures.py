@@ -105,16 +105,22 @@ def test_convert_editable_svg_from_docx(rust_executable: Path, tmp_path: Path, m
     assert baselines[0] == baselines[1]
     assert baselines[0][0] > max(panel["y"] + panel["height"] for panel in (left, right))
     assert bottom["y"] > baselines[0][-1]
-    # Without --svg, an uneven-row 2+1 layout automatically falls back to the same editable SVG.
+    # Without --svg, a horizontally merged bottom panel falls back to editable SVG,
+    # while a left-aligned trailing-short 2+1 grid stays in native subfigGrid Markdown.
     crossref = subprocess.run([str(rust_executable), "convert", "paper.docx", "-o", "crossref", "--offline"],
                               cwd=tmp_path, env={**os.environ, "PAPPER_RESOURCE_ROOT": str(ROOT)},
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
     assert crossref.returncode == 0, crossref.stdout + crossref.stderr
     plain = (tmp_path / "crossref" / "paper.md").read_text(encoding="utf-8")
-    assert 'caption-en="Comparison"' in plain and "](media/subfigure-subfig-1.svg)" in plain
-    fallback_svg = ET.parse(tmp_path / "crossref" / "media" / "subfigure-subfig-1.svg").getroot()
-    fallback_meta = json.loads(fallback_svg.find("s:metadata", ns).text)
-    assert fallback_meta["width"] == 432 and fallback_meta["layout"]["rows"] == [2, 1]
+    assert 'caption-en="Comparison"' in plain
+    if merged_last_row:
+        assert "](media/subfigure-subfig-1.svg)" in plain
+        fallback_svg = ET.parse(tmp_path / "crossref" / "media" / "subfigure-subfig-1.svg").getroot()
+        fallback_meta = json.loads(fallback_svg.find("s:metadata", ns).text)
+        assert fallback_meta["width"] == 432 and fallback_meta["layout"]["rows"] == [2, 1]
+    else:
+        assert "subfigGrid: true" in plain and "::: {#fig:subfig-1" in plain
+        assert not (tmp_path / "crossref" / "media" / "subfigure-subfig-1.svg").exists()
     # A later import must not destroy edits made to the SVG in VS Code.
     svg_path.write_text("<svg><!-- manual edit --></svg>", encoding="utf-8")
     retry = subprocess.run(result.args, cwd=tmp_path, env={**os.environ, "PAPPER_RESOURCE_ROOT": str(ROOT)},
@@ -377,50 +383,110 @@ def test_subfigure_markdown_snapshot(tmp_path: Path, snapshot_update: bool) -> N
     assert repeated.stdout == converted
 
 
-def test_irregular_subfigure_falls_back_to_svg_without_flag(rust_executable: Path, tmp_path: Path) -> None:
-    """Default convert keeps regular grids in Markdown and falls back uneven-row grids (e.g. 2+1) to SVG."""
+def test_trailing_short_grid_stays_subfiggrid_and_wider_later_row_falls_back_to_svg(
+    rust_executable: Path, tmp_path: Path
+) -> None:
+    """Default convert keeps trailing-short 2+1 grids in subfigGrid (padded in DOCX/HTML)
+    and falls back layouts unrepresentable in subfigGrid (such as 1+2) to editable SVG."""
+    from zipfile import ZipFile
+
     doc = Document()
     img = tmp_path / "panel.png"
     Image.new("RGB", (80, 60), "teal").save(img)
 
-    regular = doc.add_table(rows=4, cols=2)
-    for col, (label, color) in enumerate((("a", "red"), ("b", "blue"))):
-        regular.cell(0, col).paragraphs[0].add_run().add_picture(str(img), width=Inches(2))
-        regular.cell(1, col).text = f"({label}) 常规{label}"
-        en = regular.cell(2, col).paragraphs[0]
-        en.add_run(f"({label}) ")
-        en.add_run(f"Field {color}").bold = True
-    regular.cell(3, 0).merge(regular.cell(3, 1)).text = "图 1 常规双栏"
+    # Trailing-short 2+1 grid: stays in subfigGrid so tall grids can still break across pages.
+    trailing_short = doc.add_table(rows=5, cols=2)
+    for col, label in enumerate(("a", "b")):
+        trailing_short.cell(0, col).paragraphs[0].add_run().add_picture(str(img), width=Inches(2))
+        trailing_short.cell(1, col).text = f"({label}) 桥梁{label}"
+    trailing_short.cell(2, 0).paragraphs[0].add_run().add_picture(str(img), width=Inches(2))
+    trailing_short.cell(3, 0).text = "(c) 桥梁c"
+    trailing_short.cell(4, 0).merge(trailing_short.cell(4, 1)).text = "图 1 尾行不足两列"
 
     doc.add_paragraph("正文过渡段落。")
 
-    irregular = doc.add_table(rows=5, cols=2)
-    for col, label in enumerate(("a", "b")):
-        irregular.cell(0, col).paragraphs[0].add_run().add_picture(str(img), width=Inches(2))
-        irregular.cell(1, col).text = f"({label}) 桥梁{label}"
-    irregular.cell(2, 0).paragraphs[0].add_run().add_picture(str(img), width=Inches(2))
-    irregular.cell(3, 0).text = "(c) 桥梁c"
-    irregular.cell(4, 0).merge(irregular.cell(4, 1)).text = "图 2 不规则两列"
+    # Wider-later-row 1+2 grid: pandoc-crossref sizes columns from row 1 and would drop panel (c),
+    # so default convert must fall back to editable SVG.
+    wider_later = doc.add_table(rows=5, cols=2)
+    wider_later.cell(0, 0).paragraphs[0].add_run().add_picture(str(img), width=Inches(2))
+    wider_later.cell(1, 0).text = "(a) 顶部"
+    for col, label in enumerate(("b", "c")):
+        wider_later.cell(2, col).paragraphs[0].add_run().add_picture(str(img), width=Inches(2))
+        wider_later.cell(3, col).text = f"({label}) 底部{label}"
+    wider_later.cell(4, 0).merge(wider_later.cell(4, 1)).text = "图 2 后行更宽布局"
 
     doc.save(tmp_path / "mixed.docx")
+    env = {**os.environ, "PAPPER_RESOURCE_ROOT": str(ROOT)}
     result = subprocess.run(
         [str(rust_executable), "convert", "mixed.docx", "-o", "out", "--offline"],
         cwd=tmp_path,
-        env={**os.environ, "PAPPER_RESOURCE_ROOT": str(ROOT)},
+        env=env,
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     out = tmp_path / "out"
     markdown = (out / "mixed.md").read_text(encoding="utf-8")
     assert "subfigGrid: true" in markdown
-    assert "::: {#fig:subfig-1" in markdown and 'caption-en="**Field blue**"' in markdown
+    assert "::: {#fig:subfig-1" in markdown
+    assert not (out / "media" / "subfigure-subfig-1.svg").exists()
+    # All three panels in the 2+1 grid carry the first-row column width (50%).
+    assert markdown.count('width="50%"') == 3
+
+    # The 1+2 grid falls back to editable SVG with rows [1, 2].
     assert "::: {#fig:subfig-2" not in markdown
     svg_path = out / "media" / "subfigure-subfig-2.svg"
     assert svg_path.is_file()
     assert f"](media/{svg_path.name})" in markdown and "#fig:subfig-2" in markdown
     ns = {"s": "http://www.w3.org/2000/svg"}
     metadata = json.loads(ET.parse(svg_path).getroot().find("s:metadata", ns).text)
-    assert metadata["layout"]["rows"] == [2, 1]
-    left, _, bottom = metadata["elements"]
-    assert (bottom["x"], bottom["width"]) == pytest.approx((left["x"], left["width"]))
+    assert metadata["layout"]["rows"] == [1, 2]
+
+    # Build the converted manuscript to DOCX and verify row 2 of the 2+1 grid is padded to
+    # 2 cells and renders its lone panel at the exact same width as row 1's panels.
+    built_docx = out / "mixed_built.docx"
+    build_docx = subprocess.run(
+        [str(rust_executable), "build", "docx", "mixed.md", "-o", str(built_docx), "--no-mathtype"],
+        cwd=out,
+        env=env,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
+    )
+    assert build_docx.returncode == 0, build_docx.stdout + build_docx.stderr
+    w_ns = {
+        "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+        "wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+    }
+    with ZipFile(built_docx) as archive:
+        doc_xml = ET.fromstring(archive.read("word/document.xml"))
+    subfig_tbl = next(
+        tbl for tbl in doc_xml.findall(".//w:tbl", w_ns)
+        if tbl.find("./w:tblPr/w:tblStyle[@w:val='TableSubfigure']", w_ns) is not None
+    )
+    rows = subfig_tbl.findall("./w:tr", w_ns)
+    assert len(rows) == 2
+    assert [len(r.findall("./w:tc", w_ns)) for r in rows] == [2, 2]
+    row1_extents = [int(ext.attrib["cx"]) for ext in rows[0].findall(".//wp:extent", w_ns)]
+    row2_extents = [int(ext.attrib["cx"]) for ext in rows[1].findall(".//wp:extent", w_ns)]
+    assert len(row1_extents) == 2 and len(row2_extents) == 1
+    assert row2_extents[0] == pytest.approx(row1_extents[0], rel=0.01)
+
+    # Also verify HTML output pads the trailing row with an empty <td> and normalizes image width.
+    from lxml import html as lxml_html
+
+    built_html = out / "mixed_built.html"
+    build_html = subprocess.run(
+        [str(rust_executable), "build", "html", "mixed.md", "-o", str(built_html)],
+        cwd=out,
+        env=env,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
+    )
+    assert build_html.returncode == 0, build_html.stdout + build_html.stderr
+    html_doc = lxml_html.fromstring(built_html.read_text(encoding="utf-8"))
+    html_tbl = html_doc.xpath("//table[@data-custom-style='TableSubfigure']")[0]
+    html_rows = html_tbl.xpath("./tbody/tr")
+    assert len(html_rows) == 2
+    assert [len(r.xpath("./td")) for r in html_rows] == [2, 2]
+    assert (html_rows[1].xpath("./td")[1].text_content() or "").strip() == ""
+    assert not html_rows[1].xpath("./td")[1].xpath(".//img")
+    img_styles = html_tbl.xpath(".//img/@style")
+    assert len(img_styles) == 3 and all("width:100" in s for s in img_styles)
 

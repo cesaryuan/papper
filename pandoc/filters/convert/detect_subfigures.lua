@@ -34,8 +34,13 @@
 -- subfigGrid: true is added to metadata; use standalone Markdown to export it.
 -- Grid widths must be percentages. Original dimensions are retained in
 -- original-width/original-height attributes; height is unset to retain aspect ratio.
--- Different row lengths become vertical rows in source order: pandoc-crossref
--- sizes its grid from the first row and can silently drop later extra columns.
+-- Trailing-short rows (e.g. 2+2+1, where each row has <= first-row columns and
+-- occupies a left-contiguous prefix with no merged panels) stay in native
+-- subfigGrid with first-row column percentage widths; subfigure_layout_styles.lua
+-- pads the empty trailing cells so Word can still break tall grids across pages.
+-- Layouts that subfigGrid cannot represent (a later row wider than row 1 such as
+-- 1+2, horizontal merged panels, or leading empty gaps) defer to SVG in default
+-- CLI convert mode or flatten to vertical rows when SVG export is disabled.
 -- Existing bookmarks become parent/child fig: IDs; otherwise deterministic IDs
 -- derive from the overall figure number. ID collisions get a numeric suffix.
 -- Authored (a)/(b) and full-width markers are removed from child captions;
@@ -46,8 +51,9 @@ local used, remapped = {}, {}
 local groups, regular_groups, vertical, conflicts, singles = 0, 0, 0, 0, 0
 local svg_mode = os.getenv('PAPPER_CONVERT_SUBFIGURE_SVG')
 local svg_output = svg_mode == '1' or svg_mode == 'all'
--- In default CLI convert mode ("irregular"), uneven-row grids (e.g. 2+2+...+1)
--- defer to subfigure_svg.lua instead of flattening into single-column rows.
+-- In default CLI convert mode ("irregular"), layouts that subfigGrid cannot
+-- represent (e.g. 1+2 where a later row is wider than row 1, or horizontal
+-- merged panels) defer to subfigure_svg.lua instead of flattening vertically.
 local svg_irregular = svg_output or svg_mode == 'irregular'
 local caption_text = dofile(pandoc.path.join {pandoc.path.directory(PANDOC_SCRIPT_FILE), 'caption_text.lua'})
 local drop_prefix, caption_markdown = caption_text.drop_prefix, caption_text.markdown
@@ -395,13 +401,27 @@ local function make_group(rows, caption, original_id, english)
     singles = singles + 1
     return pandoc.Para({image})
   end
+  local grid_cols = #rows[1]
   local irregular = false
-  for _, row in ipairs(rows) do if #row ~= #rows[1] then irregular = true end end
+  for _, row in ipairs(rows) do
+    if #row > grid_cols then
+      irregular = true
+      break
+    end
+    for idx, panel in ipairs(row) do
+      if panel.merged_panel or (#row < grid_cols and panel.column and panel.column ~= idx) then
+        irregular = true
+        break
+      end
+    end
+    if irregular then break end
+  end
   local defer_to_svg = svg_output or (svg_irregular and irregular)
   if irregular and not svg_irregular then
     local flat = {}
     for _, row in ipairs(rows) do for _, panel in ipairs(row) do flat[#flat + 1] = { panel } end end
     rows = flat
+    grid_cols = #rows[1]
     vertical = vertical + 1
   end
   local blocks, index = {}, 0
@@ -456,7 +476,7 @@ local function make_group(rows, caption, original_id, english)
           image.attributes['original-' .. dimension] = image.attributes[dimension]
         end
       end
-      image.attributes.width = string.format('%.6g%%', (defer_to_svg and panel.cell_percent) or (100 / #row))
+      image.attributes.width = string.format('%.6g%%', (defer_to_svg and panel.cell_percent) or (100 / grid_cols))
       if defer_to_svg and column == 1 and row.occupied_columns then
         image.attributes['papper-convert-row-columns'] = row.occupied_columns .. '/' .. row.total_columns
       end
@@ -516,7 +536,13 @@ local function table_group(element, following)
         contiguous = false
       end
       for _, image in ipairs(images) do
-        if #images == 1 and cell.col_span == 1 then image.column, image.image_row = column, row_index end
+        if #images == 1 then
+          if cell.col_span == 1 then
+            image.column, image.image_row = column, row_index
+          else
+            image.merged_panel = true
+          end
+        end
         panels[#panels + 1] = image
       end
       for _, fragment in ipairs(fragments) do

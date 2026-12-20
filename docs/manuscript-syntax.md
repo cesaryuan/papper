@@ -1433,9 +1433,12 @@ Comparison of baseline and proposed model behavior.
 
 Enable this layout with `pandocMetadata.subfigGrid: true` in `style.yml`, or
 `subfigGrid: true` in the manuscript YAML header. Use percentages for child
-image widths, and separate rows with a blank line. Customize the
-`TableSubfigure` table style in your reference DOCX to change the group's
-appearance; ordinary manuscript tables keep their own style.
+image widths, and separate rows with a blank line. Rows after the first may
+contain fewer panels (such as a `2+2+1` grid where the last row has one
+`width=50%` panel); the remaining cells in that row are padded automatically in
+DOCX and HTML while preserving uniform panel widths and cross-page breaks.
+Customize the `TableSubfigure` table style in your reference DOCX to change the
+group's appearance; ordinary manuscript tables keep their own style.
 
 For bilingual total and panel captions in HTML and DOCX, add `caption-en` to
 the group and individual panel images as shown in
