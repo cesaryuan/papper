@@ -1896,6 +1896,20 @@ before it writes output.
 Ordinary inline formulas and formulas embedded in prose keep their original
 context. Unrecognized equation previews remain images.
 
+When Convert detects an embedded MathType object or recovers a MathType
+formula from a preview, it enables MathType for later DOCX builds in the
+generated Markdown.
+
+```yaml
+papperSettings:
+  mathtype: true
+```
+
+This applies to the whole manuscript, including any native Word equations
+imported alongside MathType formulas. Documents containing only native Word
+equations keep the project's setting. Use `papper build docx --no-mathtype`
+to keep native Word equations for a single build.
+
 Thesis-style “式中” tables with a consistent symbol, dash, and description
 layout become editable [`.equation-terms` blocks](#thesis-style-equation-terms).
 Ordinary paragraphs explaining symbols remain paragraphs.

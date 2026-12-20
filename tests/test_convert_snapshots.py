@@ -294,6 +294,8 @@ def test_convert_recovers_wmf_when_ole_is_unusable(
     ole_state: str, tmp_path: Path, rust_executable: Path,
 ) -> None:
     """Recover the same visible formula from a preview after OLE corruption or loss."""
+    import yaml
+
     source = CASE_ROOT / "comprehensive/comprehensive.docx"
     with ZipFile(source) as archive:
         parts = {entry.filename: archive.read(entry) for entry in archive.infolist()}
@@ -330,9 +332,8 @@ def test_convert_recovers_wmf_when_ole_is_unusable(
     )
     assert result.returncode == 0, result.stdout + result.stderr
     markdown = (output / "fallback.md").read_text(encoding="utf-8")
-    if markdown.startswith("---\n"):
-        # Isolated formulas still inherit Zotero document identity from the source package.
-        markdown = markdown[4:].split("\n---\n", 1)[1]
+    header, markdown = markdown[4:].split("\n---\n", 1)
+    assert yaml.safe_load(header)["papperSettings"]["mathtype"] is True
     # WMF recovery omits redundant grouping braces while preserving the formula.
     assert markdown.strip() == r"$$\sqrt{b^2-4ac}$$"
     assert not list(output.rglob("*.wmf")), "Recovered previews must not leak into published media"

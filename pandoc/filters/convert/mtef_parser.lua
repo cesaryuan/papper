@@ -12,6 +12,8 @@
 --   displayed MathType E=mc^2 -> $$E=mc^2$$
 --   WMF-only preview containing MathType comments -> the same Math node, even
 --     when its OLE object is absent or corrupt
+-- A MathType object or a recovered formula enables papperSettings.mathtype
+-- for subsequent DOCX builds, without changing the project's conversion method.
 -- Ordinary images, WMF files without MTEF, failed decodes and ambiguous previews
 -- shared by multiple objects remain images. Only confirmed formula previews are
 -- removed from extracted media; genuine manuscript pictures are preserved.
@@ -101,6 +103,7 @@ end
 local function scan_part(part, entries, previews, ambiguous, blocked)
   local rels = relationships(part, entries)
   local current = nil
+  local has_mathtype = false
   for tag in entries[part]:contents():gmatch('<[^>]+>') do
     local closing = tag:match('^<%s*/') ~= nil
     local name = tag:match('^<%s*/?%s*([%w_:%.-]+)')
@@ -110,6 +113,11 @@ local function scan_part(part, entries, previews, ambiguous, blocked)
     elseif current and kind == 'OLEObject' and not closing then
       local attrs = attributes(tag)
       local prog_id = attrs.ProgID or ''
+      -- MathType identifies itself even when its preview is missing or unreadable.
+      -- Generic Equation.* objects need a successful decode before opting in.
+      if prog_id:match('^Equation%.DSMT') or prog_id:find('MathType', 1, true) then
+        has_mathtype = true
+      end
       if prog_id:match('^Equation[%.]') or prog_id:find('MathType', 1, true) then
         current.ole_id = attribute_by_local_name(attrs, 'id')
       else
@@ -160,6 +168,7 @@ local function scan_part(part, entries, previews, ambiguous, blocked)
       current = nil
     end
   end
+  return has_mathtype
 end
 
 --- Read each source DOCX using Pandoc's built-in ZIP support.
@@ -168,6 +177,7 @@ local function collect_previews()
   local wmfs = {}
   local ambiguous = {}
   local blocked = {}
+  local has_mathtype = false
   for _, input in ipairs(PANDOC_STATE.input_files) do
     if input:lower():match('%.docx$') then
       local archive = pandoc.zip.Archive(pandoc.system.read_file(input, true))
@@ -180,7 +190,7 @@ local function collect_previews()
       end
       for part in pairs(entries) do
         if part:match('^word/[^/]+%.xml$') then
-          scan_part(part, entries, previews, ambiguous, blocked)
+          if scan_part(part, entries, previews, ambiguous, blocked) then has_mathtype = true end
         end
       end
     end
@@ -198,7 +208,7 @@ local function collect_previews()
     previews[source] = nil
     wmfs[source] = nil
   end
-  return previews, wmfs
+  return previews, wmfs, has_mathtype
 end
 
 --- Read in-process conversion results or decode documents in one native batch call.
@@ -265,11 +275,7 @@ local function sole_image(inlines)
 end
 
 --- Convert display equations first, then remaining inline MathType previews.
-function Pandoc(doc)
-  local previews, wmfs = collect_previews()
-  if next(previews) == nil and next(wmfs) == nil then
-    return doc
-  end
+local function recover_equations(doc, previews, wmfs)
   local decoded = read_latex_map()
   local cache = {}
   local count = 0
@@ -344,5 +350,20 @@ function Pandoc(doc)
     end
   end
   io.stderr:write('[mtef-parser] converted ', tostring(count), ' MathType equation(s)\n')
+  return doc, count
+end
+
+--- Preserve the source's equation editor while keeping other imported settings intact.
+function Pandoc(doc)
+  local previews, wmfs, has_mathtype = collect_previews()
+  local count = 0
+  if next(previews) or next(wmfs) then
+    doc, count = recover_equations(doc, previews, wmfs)
+  end
+  if has_mathtype or count > 0 then
+    local settings = doc.meta.papperSettings or {}
+    settings.mathtype = true
+    doc.meta.papperSettings = pandoc.MetaMap(settings)
+  end
   return doc
 end

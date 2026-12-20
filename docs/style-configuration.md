@@ -156,6 +156,11 @@ equations and reports the fallback. If MathType returns a translation failure
 message for an individual formula and no selected converter succeeds, Papper
 keeps that formula as a native Word equation, even if a preview is available.
 
+When `papper convert` detects MathType objects or recovers MathType equations,
+it writes `mathtype: true` under `papperSettings` in the generated manuscript.
+This overrides a project-level `mathtype: false`. Remove the manuscript setting
+to follow `style.yml` again. The project still selects the conversion method.
+
 Choose `mathtypeConversionMethod` according to your environment:
 
 | Value | When to use it |

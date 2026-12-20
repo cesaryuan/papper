@@ -10,6 +10,7 @@ papperSettings:
     right: 90.0pt
     top: 72.0pt
   docxShowLineNumbers: false
+  mathtype: true
 ---
 
 # Comprehensive DOCX import {#comprehensive-docx-import .unnumbered}
