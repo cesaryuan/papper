@@ -20,40 +20,13 @@ use std::path::Path;
 use table::*;
 use word::*;
 
-/// Render validated local paragraph properties without changing named-style compatibility rules.
+/// Use the same CSS units for a local exception and a shared named style.
 pub(super) fn paragraph_format_css(
     format: &papper_core::paragraph_format::ParagraphFormat,
 ) -> String {
-    use papper_core::style_values::{LineSpacingAmount, parse_alignment, parse_line_spacing};
     let mut style = normalized_style_spec(&format.normalized);
     // The DOM pass resolves named/local borders before joining adjacent paragraphs.
     style.paragraph_borders = Default::default();
-    if let Some(value) = format.raw.get("lineSpacing").filter(|v| !v.is_null()) {
-        // Local formatting preserves exact point spacing, rather than a unitless CSS multiple.
-        style.line_height = Some(
-            match parse_line_spacing(value, "paragraph format.lineSpacing")
-                .expect("local formatting was validated")
-                .amount
-            {
-                LineSpacingAmount::Points(length) => format!("{}pt", general(length.pt())),
-                LineSpacingAmount::Multiple(value) => general(value),
-            },
-        );
-    }
-    if let Some(value) = format.raw.get("alignment").filter(|v| !v.is_null()) {
-        style.alignment = Some(
-            parse_alignment(value, "paragraph format.alignment")
-                .expect("local formatting was validated")
-                .0,
-        );
-    }
-    if let Some(value) = format
-        .normalized
-        .get("first_line_indent")
-        .and_then(Value::as_f64)
-    {
-        style.first_line = Some(format!("{}pt", general(value / 12700.0)));
-    }
     style_declarations(&style, true)
         .into_iter()
         .map(|(key, value)| format!("{key}: {value};"))
@@ -188,7 +161,11 @@ pub fn build_reference_style_css_with_settings(
 
 /// Combine inherited reference typography with already normalized project overrides.
 fn reference_style_css_text(xml: &str, records: &[Map<String, Value>]) -> Result<String> {
-    let styles = read_reference_styles(xml)?;
+    let styles = if records.iter().any(|record| record.contains_key("basedOn")) {
+        read_reference_styles_with_overrides(xml, records)?
+    } else {
+        read_reference_styles(xml)?
+    };
     let mut targets = Vec::new();
     add_reference_target(
         &styles,

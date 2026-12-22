@@ -17,6 +17,7 @@ columns: 1
 # before Pandoc writes the standalone HTML document.
 filters:
   - ${.}/filters/shared/directive_fallbacks.lua
+  - ${.}/filters/shared/attribute_aliases.lua
   - ${.}/filters/shared/bracketed_lists.lua
   - ${.}/filters/shared/equation_terms.lua
   - ${.}/filters/shared/fix_math.lua

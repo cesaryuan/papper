@@ -15,7 +15,7 @@ papperSettings:
 | 0          | 1                            | 2                                  |
 +------------+------------------------------+------------------------------------+
 
-: Table 1 Measurements {width="100%" column_widths="61.7pt,100.5pt,178pt" autofit="content"}
+: Table 1 Measurements {width="100%" cols="61.7pt,100.5pt,178pt" autofit="content"}
 
 +--------------+-------------------------------------+
 | dxa 0        | dxa 1                               |
@@ -23,7 +23,7 @@ papperSettings:
 | 0            | 1                                   |
 +--------------+-------------------------------------+
 
-: {width="255pt" column_widths="71.85pt,183.15pt" autofit="fixed"}
+: {width="255pt" cols="71.85pt,183.15pt" autofit="fixed"}
 
 +-----------------------+-----------------------------+
 | auto 0                | auto 1                      |
@@ -31,7 +31,7 @@ papperSettings:
 | 0                     | 1                           |
 +-----------------------+-----------------------------+
 
-: {width="auto" column_widths="115pt,145pt" autofit="content"}
+: {width="auto" cols="115pt,145pt" autofit="content"}
 
 +-------+-------------------------------------------+
 | dxa 0 | dxa 1                                     |

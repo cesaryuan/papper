@@ -190,7 +190,7 @@ function tables.restore(doc, records)
 end
 
 --- Captionless grids need an attribute-only caption or Pandoc drops all table attributes.
-function tables.publish(tbl)
+function tables.publish(tbl, names)
   local payload = tbl.attributes[key]
   if not payload then return end
   tbl.attributes[key] = nil
@@ -201,7 +201,7 @@ function tables.publish(tbl)
   for _, name in ipairs({'width', 'column_widths', 'autofit'}) do
     if info[name] then
       if captioned then tbl.attributes[name] = info[name]
-      else parts[#parts+1] = name .. '="' .. info[name] .. '"' end
+      else parts[#parts+1] = (names[name] or name) .. '="' .. info[name] .. '"' end
     end
   end
   if not captioned then

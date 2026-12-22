@@ -104,6 +104,16 @@ pub const BORDER_PROPERTIES: &[StyleProperty] = &[
 /// Public paragraph and character properties; named Word styles remain extensible.
 pub const STYLE_PROPERTIES: &[StyleProperty] = &[
     StyleProperty {
+        name: "type",
+        types: &["string"],
+        children: &[],
+    },
+    StyleProperty {
+        name: "basedOn",
+        types: &["string"],
+        children: &[],
+    },
+    StyleProperty {
         name: "borders",
         types: &["string", "object"],
         children: BORDER_PROPERTIES,
@@ -154,6 +164,39 @@ pub const STYLE_PROPERTIES: &[StyleProperty] = &[
         children: SPACING_PROPERTIES,
     },
 ];
+
+/// A type explicitly opts a named style into creation, even for forward references.
+pub fn validate_style_declaration(name: &str, raw: &Map<String, Value>) -> Result<()> {
+    let prefix = format!("docxStyle.{name}");
+    validate_property_names(raw, STYLE_PROPERTIES, &prefix)?;
+    if name.trim().is_empty() {
+        bail!("docxStyle style names must be non-empty strings");
+    }
+    if let Some(kind) = raw.get("type") {
+        match kind.as_str() {
+            Some("paragraph") => {}
+            Some("character") => {
+                for (key, value) in raw {
+                    if !value.is_null()
+                        && !matches!(
+                            key.as_str(),
+                            "type" | "basedOn" | "fontSize" | "fontFamily" | "fontColor" | "bold"
+                        )
+                    {
+                        bail!("{prefix}.{key} is not supported on a character style");
+                    }
+                }
+            }
+            _ => bail!("{prefix}.type must be paragraph or character"),
+        }
+    }
+    if let Some(parent) = raw.get("basedOn")
+        && !parent.as_str().is_some_and(|s| !s.trim().is_empty())
+    {
+        bail!("{prefix}.basedOn must be a non-empty style name");
+    }
+    Ok(())
+}
 
 /// Reject unknown property names early; specialized parsers still validate values and units.
 pub fn validate_property_names(

@@ -156,6 +156,10 @@ pub(crate) fn apply_styles(styles: &mut Element, settings: &PmtSettings) -> Resu
     if configured.iter().any(|(name, _)| name == "Para Equation") {
         equation_style(styles)?;
     }
+    super::named_styles::declare(
+        styles,
+        configured.iter().map(|(name, raw)| (name.as_str(), raw)),
+    )?;
     for (name, raw) in configured.iter() {
         let Some(style) = get_style_mut(styles, name) else {
             eprintln!("[DOCX] Style '{name}' was not found, skipping");

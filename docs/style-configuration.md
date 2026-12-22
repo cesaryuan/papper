@@ -817,12 +817,12 @@ papper init my-paper --lang zh-cn
 
 ## DOCX Text Styles
 
-Use `docxStyle` to configure fonts and paragraph formatting for existing
-reference DOCX styles; HTML uses the supported text style settings too.
+Use `docxStyle` to adjust existing reference styles or declare new paragraph
+and character styles. HTML uses the supported text style settings too.
 
-Set style names under the top-level `docxStyle` key. Styles must exist in the
-reference DOCX; missing styles produce warnings. Omitted properties retain
-their existing values. DOCX builds apply these settings to a temporary
+Set style names under the top-level `docxStyle` key in `style.yml` or under
+`papperSettings.docxStyle` in one manuscript. Manuscript settings take
+priority for the fields they specify. DOCX builds apply these settings to a temporary
 reference copy before generating the document, and `--export-reference-doc`
 includes the configured styles. The source reference is left unchanged, and
 text style settings still apply when page margins are retained with
@@ -836,6 +836,39 @@ paragraphs and spans. Page margins, footer numbers, and Word line numbers are
 DOCX-specific. Style settings do not change LaTeX document-class typography.
 
 Common Chinese built-in names such as `标题 1`, `正文文本`, and `正文` are automatically mapped to the corresponding Word built-in style names like `Heading 1`, `Body Text`, and `Normal`. Custom styles still need to use their exact DOCX style names.
+
+Set `type: paragraph` or `type: character` to create a style if it is missing.
+If the name already exists, its type must match. Without `type`, only existing
+styles are configured. DOCX builds warn and skip an unknown name in that case.
+Use `basedOn` to inherit from a reference style or another declaration of the
+same type, even one defined later in the file. An unknown parent, a type
+mismatch or a cycle stops the build.
+
+```yaml
+docxStyle:
+  Cover entry:
+    type: paragraph
+    basedOn: Table Text
+    fontFamily: {chinese: 黑体, western: Times New Roman}
+    fontSize: 14pt
+    lineSpacing: 22pt
+    paragraphSpacing: {before: 0pt, after: 0pt}
+  Cover label:
+    type: paragraph
+    basedOn: Cover entry
+    bold: true
+  Project code:
+    type: character
+    fontColor: "#115588"
+```
+
+`Cover label` inherits the fonts, size and spacing of `Cover entry`. Without
+`basedOn`, an existing style keeps its current parent. A new style uses the
+reference's default style of the same type when available. Each style's own
+properties override inherited ones. A local block such as
+`::: {custom-style="Cover label" size="12pt"}` changes only that block.
+Always use full YAML field names such as `fontSize`. Short names such as
+`size` apply only to Markdown attributes.
 
 Use `TOC 1` through `TOC 9` (also `目录 1` through `目录 9`) for the entries in
 a Word table of contents. The bundled reference uses 黑体 for level 1 and
@@ -932,9 +965,9 @@ Character styles accept only the text properties `fontFamily`, `fontSize`,
 `fontColor`, and `bold`. Paragraph styles
 accept these text properties as well as paragraph formatting. Paragraph
 spacing, line spacing, alignment, indentation, and tab stops do not apply to
-character styles; paragraph settings under a character style are ignored in
-DOCX and HTML. `docxStyle` does not provide a tab-stop configuration field;
-set paragraph tab stops in the reference DOCX when needed.
+character styles. Declaring `type: character` together with paragraph settings
+is an error. `docxStyle` does not provide a tab-stop configuration field.
+Set paragraph tab stops in the reference DOCX when needed.
 
 Give paragraph and character styles different names. Reusing one name for
 both can prevent the intended `custom-style` formatting from taking effect.
@@ -1011,8 +1044,8 @@ for supported attributes, nested examples, and scope restrictions.
 
 Set `borders` to a compact string for all four outer edges, or use a mapping
 when only one edge needs a line or some edges need different settings. These
-settings apply to existing paragraph styles in DOCX and their supported HTML
-counterparts; they are ignored on character styles.
+settings apply to existing and newly declared paragraph styles in DOCX and
+their supported HTML counterparts. Use a paragraph style for borders.
 
 ```yaml
 docxStyle:

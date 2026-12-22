@@ -125,7 +125,7 @@
       "description": "DOCX 页面宽度，例如 21cm；null 保留参考文档宽度"
     },
     "docxStyle": {
-      "description": "按精确 DOCX 样式名称设置段落或字符样式"
+      "description": "按名称配置样式，指定 type 可创建段落或字符样式"
     }
   },
   "pandocMetadata": {
@@ -197,6 +197,13 @@
     }
   },
   "docxTextStyle": {
+    "type": {
+      "description": "样式类型。指定 paragraph 或 character 时，模板中缺失的样式会自动创建",
+      "suggestions": ["paragraph", "character"]
+    },
+    "basedOn": {
+      "description": "继承同类型的已有样式或本次声明的样式，未设置的属性沿用父样式"
+    },
     "fontFamily": {
       "description": "字体名称，或分别指定西文和中文字体",
       "children": {

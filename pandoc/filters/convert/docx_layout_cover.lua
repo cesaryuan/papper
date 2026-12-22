@@ -3,6 +3,7 @@
 -- formatted Markdown Div with a single paragraphSpacing.before attribute.
 local xml = dofile(pandoc.path.join {pandoc.path.directory(PANDOC_SCRIPT_FILE), 'docx_layout_xml.lua'})
 local cover = {}
+local names = dofile(pandoc.path.join {pandoc.path.directory(PANDOC_SCRIPT_FILE), 'docx_layout_names.lua'})
 
 --- Read an optional Word property including namespaced attributes.
 local function attr(node, key)
@@ -135,7 +136,7 @@ end
 
 --- Look for isolated, spacious title sheets before the first heading, regardless of language.
 function cover.mark(body, sections, styles, property, heading_level, insert_marker, marker)
-  local start, changed = 1, false
+  local start = 1
   for index, section in ipairs(sections) do
     if index == #sections or sections[index+1].kind == 'continuous' then break end
     local last = body.children[section.ending]
@@ -147,13 +148,13 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
     for i = start, section.ending do
       local node = body.children[i]
       if xml.is(node,'p') then
-        if heading_level(node,styles) or xml.child(xml.child(node,'pPr'),'numPr') then return changed end
+        if heading_level(node,styles) or xml.child(xml.child(node,'pPr'),'numPr') then return end
         local unsupported = false
         xml.walk(node,function(v)
           if xml.is(v,'drawing') or xml.is(v,'object') or xml.is(v,'fldChar') or xml.is(v,'br')
             or xml.is(v,'pict') then unsupported = true end
         end)
-        if unsupported then return changed end
+        if unsupported then return end
         local attrs, height, before, after = paragraph(node,styles,property,pitch)
         if xml.text(node):find('%S') then
           if attrs.alignment == 'center' and tonumber(attrs.fontSize:match('^[%d.]+')) >= 16 then large = large + 1 end
@@ -165,7 +166,7 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
         end
       elseif xml.is(node,'tbl') then
         local attrs, cells = layout_table(node,styles)
-        if not attrs then return changed end
+        if not attrs then return end
         if previous and gap > 0 then previous.attrs['paragraphSpacing.after'] = pt(previous.after+gap) end
         previous, gap = nil, 0
         items[#items+1] = {cells=cells, attrs=attrs, grid=node}
@@ -174,6 +175,7 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
     if large == 0 or blank < 3 or #items > 20 then break end
     for _, item in ipairs(items) do
       if item.p then
+        item.p.coverLayout = true
         insert_marker(item.p, marker({cover=item.attrs}))
       else
         -- Cover layouts already supply fixed widths and an attribute-only caption.
@@ -182,15 +184,14 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
         for _, p in ipairs(item.cells) do
           if xml.text(p):find('%S') then
             local attrs = paragraph(p,styles,property,pitch,true)
-            insert_marker(p,marker({cover=attrs, layoutTable=first and item.attrs or nil}))
+            insert_marker(p,marker({cover=attrs, inCell=true, layoutTable=first and item.attrs or nil}))
             first = false
           end
         end
       end
     end
-    start, changed = section.ending+1, true
+    start = section.ending+1
   end
-  return changed
 end
 
 --- Keep output stable across Lua hash seeds.
@@ -224,7 +225,7 @@ function cover.restore(doc, records)
     -- attribute-only caption accepted for a handwritten, unnumbered table.
     local parts = {}
     for _, pair in ipairs(ordered(attrs)) do
-      parts[#parts+1] = pair[1] .. '="' .. pair[2] .. '"'
+      parts[#parts+1] = (names.table[pair[1]] or pair[1]) .. '="' .. pair[2] .. '"'
     end
     tbl.caption.long = {pandoc.Plain({pandoc.RawInline('markdown','{' .. table.concat(parts,' ') .. '}')})}
     return tbl

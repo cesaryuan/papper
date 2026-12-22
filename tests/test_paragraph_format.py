@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import subprocess
 from zipfile import ZipFile
 
@@ -92,6 +93,87 @@ def test_local_formats_preserve_scopes_and_inline_emphasis(
 
 
 @pytest.mark.parametrize("target", ["html", "docx"])
+def test_declared_styles_inherit_and_allow_local_overrides(
+    tmp_path: Path, rust_executable: Path, target: str,
+) -> None:
+    """Catch lost parent properties, incorrect CSS units and local formatting leaking into a shared style."""
+    source = tmp_path / "styles.md"
+    source.write_text('''---
+papperSettings:
+  docxStyle:
+    封面项目:
+      type: paragraph
+      basedOn: 封面基础
+      fontSize: 14pt
+    封面基础:
+      type: paragraph
+      basedOn: Normal
+      fontFamily: {chinese: 黑体, western: Times New Roman}
+      lineSpacing: 22pt
+      indentation: {hanging: 6pt}
+    关键词:
+      type: character
+      fontColor: "#115588"
+---
+
+::: {custom-style="封面项目"}
+使用 [字符]{custom-style="关键词"}
+:::
+
+::: {custom-style="封面项目" size="16pt"}
+本段覆盖
+:::
+''', encoding="utf-8")
+    output = tmp_path / f"styles.{target}"
+    result = build(rust_executable, source, output)
+    assert result.returncode == 0, result.stdout + result.stderr
+    if target == "html":
+        document = html.fromstring(output.read_text(encoding="utf-8"))
+        css = document.xpath("string(//style[@id='pmt-custom-styles'])")
+        styles = " ".join(re.findall(r'\[data-custom-style="封面项目"\][^{}]*\{([^{}]*)\}', css))
+        assert "黑体" in styles and "font-size: 14pt;" in styles
+        assert "line-height: 22pt;" in styles and "text-indent: -6pt;" in styles
+        assert "color: #115588;" in css
+        assert document.xpath('//span[@data-custom-style="关键词"]/text()') == ["字符"]
+        assert "font-size: 16pt;" in document.xpath('string(//p[text()="本段覆盖"]/@style)')
+        return
+    document = Document(output)
+    first, second = document.paragraphs
+    assert first.style.name == second.style.name == "封面项目"
+    assert first.style.font.size.pt == 14 and second.runs[0].font.size.pt == 16
+    parent = first.style.base_style
+    assert parent.name == "封面基础" and parent.base_style.name == "Normal"
+    assert parent.paragraph_format.line_spacing.pt == 22
+    assert parent.paragraph_format.first_line_indent.pt == -6
+    assert parent.element.rPr.rFonts.get(qn("w:eastAsia")) == "黑体"
+    keyword = next(run for run in first.runs if run.text == "字符")
+    assert keyword.style.name == "关键词" and str(keyword.style.font.color.rgb) == "115588"
+
+
+@pytest.mark.parametrize("target", ["html", "docx"])
+@pytest.mark.parametrize("declaration,error", [
+    ("A: {type: paragraph, basedOn: Missing}", "Missing"),
+    ("A: {type: character, basedOn: Normal}", "same style type"),
+    ("A: {type: paragraph, basedOn: B}\n    B: {type: paragraph, basedOn: A}", "cycle"),
+    ("Normal: {type: character}", "conflicts"),
+    ("A: {type: character, alignment: left}", "alignment"),
+    ("A: {type: paragraph, size: 11pt}", "size"),
+])
+def test_invalid_named_style_keeps_previous_output(
+    tmp_path: Path, rust_executable: Path, target: str, declaration: str, error: str,
+) -> None:
+    """A broken parent or ambiguous style must fail before replacing a valid document."""
+    source = tmp_path / "invalid.md"
+    source.write_text(f"---\npapperSettings:\n  docxStyle:\n    {declaration}\n---\n\nText.\n", encoding="utf-8")
+    output = tmp_path / f"output.{target}"
+    output.write_bytes(b"previous output")
+    result = build(rust_executable, source, output)
+    assert result.returncode != 0
+    assert error.lower() in (result.stdout + result.stderr).lower()
+    assert output.read_bytes() == b"previous output"
+
+
+@pytest.mark.parametrize("target", ["html", "docx"])
 def test_inner_override_does_not_hide_invalid_outer_format(
     tmp_path: Path, rust_executable: Path, target: str,
 ) -> None:
@@ -114,7 +196,7 @@ papperSettings:
   docxHeader:
     alignment: center
     content: |
-      ::: {fontSize="9pt" alignment="right" paragraphSpacing.after="4pt"}
+      ::: {size="9pt" align="right" after="4pt"}
       Header with **bold** text.
       :::
 ---
@@ -156,6 +238,8 @@ Body with a note.[^note]
     ('firstLineIndentChars="0" indentation.hanging="6pt"', "indent"),
     ('paragraphSpacing.aftr="6pt"', "aftr"),
     ('fontFamily="Arial" fontFamily.chinese="SimSun"', "cannot combine"),
+    ('font="Arial" font-zh="SimSun"', "cannot combine"),
+    ('fontSize="10pt" size="12pt"', "Duplicate"),
 ])
 def test_invalid_local_format_preserves_previous_output(
     tmp_path: Path, rust_executable: Path, target: str, attributes: str, error: str,

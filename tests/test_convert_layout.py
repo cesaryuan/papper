@@ -75,6 +75,62 @@ def run_papper(executable: Path, directory: Path, *arguments: str) -> subprocess
     return result
 
 
+def test_convert_reuses_direct_formatting_without_changing_style_boundaries(
+    tmp_path: Path, rust_executable: Path, snapshot_update: bool,
+) -> None:
+    """Keep reusable cover and prose styles separate, preserving isolated exceptions and paragraph breaks."""
+    document = Document()
+    document.styles.add_style("Imported 1", WD_STYLE_TYPE.PARAGRAPH)
+    for _ in range(3):
+        document.add_paragraph()
+    title = document.add_paragraph("Report")
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    title.runs[0].font.size = Pt(23)
+    table = document.add_table(rows=3, cols=2)
+    cells = [cell.paragraphs[0] for row in table.rows for cell in row.cells]
+    for index, paragraph in enumerate(cells):
+        paragraph.add_run(f"Cell {index}")
+    document.add_section(WD_SECTION_START.NEW_PAGE)
+    document.add_heading("Chapter", level=1)
+    prose = [document.add_paragraph(f"Paragraph {index}") for index in range(6)]
+    prose[3].insert_paragraph_before("Unformatted break")
+    for paragraph in cells + prose:
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        paragraph.paragraph_format.line_spacing = Pt(22)
+        paragraph.paragraph_format.space_before = Pt(0)
+        paragraph.paragraph_format.space_after = Pt(0)
+        run = paragraph.runs[0]
+        run.font.name = "Times New Roman"
+        run._r.rPr.rFonts.set(qn("w:eastAsia"), "黑体")
+        run.font.size = Pt(14)
+    document.save(tmp_path / "styles.docx")
+    for mode, arguments in [("short", ()), ("full", ("--attribute-names", "full"))]:
+        run_papper(rust_executable, tmp_path, "convert", "styles.docx", "-o", mode, *arguments)
+        directory = tmp_path / mode
+        markdown = (directory / "styles.md").read_text(encoding="utf-8")
+        if mode == "short":
+            assert_snapshot(
+                markdown, ROOT / "tests/snapshot_cases_convert/page_layout/snapshots-content/reused-styles.md",
+                update=snapshot_update,
+            )
+        else:
+            assert 'fontSize="23pt"' in markdown and 'column_widths="' in markdown
+        run_papper(rust_executable, directory, "build", "docx", "styles.md", "--no-mathtype", "-o", "roundtrip.docx")
+        result = Document(directory / "roundtrip.docx")
+        restored = [cell.paragraphs[0] for row in result.tables[0].rows for cell in row.cells]
+        assert [p.text for p in restored] == [p.text for p in cells]
+        assert {p.style.name for p in restored} == {"Imported 2"}
+        body = [p for p in result.paragraphs if p.text.startswith("Paragraph ")]
+        assert [p.text for p in body] == [p.text for p in prose]
+        assert {p.style.name for p in body} == {"Imported 3"}
+        assert not next(p for p in result.paragraphs if p.text == "Unformatted break").style.name.startswith("Imported ")
+        for style, base in [(restored[0].style, "Table Text"), (body[0].style, "Body Text")]:
+            assert style.base_style.name == base
+            assert style.font.size == Pt(14) and style.paragraph_format.line_spacing == Pt(22)
+            assert style.element.rPr.rFonts.get(qn("w:eastAsia")) == "黑体"
+        assert result.paragraphs[0].runs[0].font.size == Pt(23)
+
+
 def test_convert_cell_alignment_across_merged_rows(tmp_path: Path, rust_executable: Path) -> None:
     """Keep inherited alignments and local exceptions through an editable Markdown round trip."""
     document = Document()
@@ -832,7 +888,7 @@ def test_convert_paragraph_bottom_borders(tmp_path: Path, rust_executable: Path)
     output = tmp_path / "converted"
     run_papper(rust_executable, tmp_path, "convert", str(source), "-o", str(output))
     markdown = (output / "borders.md").read_text(encoding="utf-8")
-    assert markdown.count("borders.bottom=") == 2
+    assert markdown.count("border-bottom=") == 2
     assert "------------------------------------------------------------------------" not in markdown
 
     rebuilt = output / "rebuilt.docx"

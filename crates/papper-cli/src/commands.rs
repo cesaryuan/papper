@@ -856,6 +856,16 @@ fn convert_docx(args: crate::ConvertArgs) -> Result<()> {
     let environment = BTreeMap::from([
         ("MATHTYPE_LATEX_MAP".into(), Some(display_path(&map))),
         (
+            "PAPPER_CONVERT_ATTRIBUTE_NAMES".into(),
+            Some(
+                match args.attribute_names {
+                    crate::AttributeNames::Short => "short",
+                    crate::AttributeNames::Full => "full",
+                }
+                .into(),
+            ),
+        ),
+        (
             "PAPPER_CONVERT_TOC_REFERENCE".into(),
             Some("reference.docx".into()),
         ),

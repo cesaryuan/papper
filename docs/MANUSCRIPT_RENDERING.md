@@ -296,6 +296,14 @@ the directory results and can require another update after pagination.
 DATE results are normalized only in
 test snapshots because the actual published cache uses the build date.
 
+Both the DOCX reference and HTML style reader declare typed `docxStyle` entries
+before resolving `basedOn` links. This allows forward references and validates
+each changed parent chain against the selected reference. Untyped overrides
+keep the existing lookup behavior. Convert groups repeated direct formats
+by their full properties and base style, using compact Markdown costs in both
+attribute modes. The shared attribute catalog supplies the first short spelling
+and the accepted names for each element. YAML always uses canonical keys.
+
 Named character styles receive only run typography from `docxStyle`; reference
 preparation must not create `w:pPr` on them. Paragraph styles also receive
 paragraph formatting. HTML character-style targets likewise exclude paragraph
@@ -315,8 +323,8 @@ including the mandatory finalization path, and merges direct paragraph/run
 properties without adding named styles. Existing run properties and properties
 declared by the run's character-style ancestry take priority over local text
 defaults. Story/note parts are finalized too when they contain markers. Local
-exact line spacing and physical indents preserve CSS units independently of the
-historical named-style compatibility conversions.
+and named styles use the same CSS units for exact line spacing and physical
+indents, including negative hanging indents.
 Direct physical indents explicitly zero their inherited character-unit counterparts;
 Word otherwise lets nonzero style character indents override the authored lengths.
 Zero character first-line indents also reset inherited physical first-line/hanging

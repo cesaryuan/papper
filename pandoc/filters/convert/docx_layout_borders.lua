@@ -22,19 +22,20 @@ function borders.prepare(paragraph, insert_marker, marker)
   -- An empty bordered paragraph may be an actual horizontal separator in Word.
   if not bottom or not xml.text(paragraph):find('%S') then return false end
   local style = xml.attr(bottom, 'val')
+  -- Preserve attribute order across imports even inside serialized section headers.
   local attrs = {}
   if style == 'nil' or style == 'none' then
-    attrs['borders.bottom'] = 'none'
+    attrs[1] = {'borders.bottom', 'none'}
   else
     local width = tonumber(xml.attr(bottom, 'sz') or '4')
     local color = xml.attr(bottom, 'color') or 'auto'
     if not line_styles[style] or not width or width % 1 ~= 0 or width < 2 or width > 96 then return false end
     if #color == 6 and color:match('^%x+$') then color = '#' .. color
     elseif color ~= 'auto' then return false end
-    attrs['borders.bottom'] = tostring(width / 8):gsub('%.0$', '') .. 'pt ' .. style .. ' ' .. color
+    attrs[1] = {'borders.bottom', tostring(width / 8):gsub('%.0$', '') .. 'pt ' .. style .. ' ' .. color}
     local space = tonumber(xml.attr(bottom, 'space'))
     if space and space % 1 == 0 and space >= 0 and space <= 31 then
-      attrs['borders.space'] = tostring(space) .. 'pt'
+      attrs[2] = {'borders.space', tostring(space) .. 'pt'}
     end
   end
   for index, child in ipairs(group.children) do

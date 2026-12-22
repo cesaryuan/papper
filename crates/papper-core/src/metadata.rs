@@ -578,10 +578,9 @@ fn validate_field(name: &str, value: &Value) -> Result<Value> {
                 bail!("docxStyle.{style} must be a mapping")
             }
             for (style, properties) in mapping {
-                crate::style_properties::validate_property_names(
+                crate::style_properties::validate_style_declaration(
+                    style,
                     properties.as_object().expect("checked mapping"),
-                    crate::style_properties::STYLE_PROPERTIES,
-                    &format!("docxStyle.{style}"),
                 )?;
             }
             Ok(value.clone())

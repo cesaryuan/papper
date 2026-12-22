@@ -265,6 +265,9 @@ pub struct ConvertArgs {
     /// Retain originals with Word crop attributes, or apply crops to exported images.
     #[arg(long, value_enum, default_value = "attributes")]
     pub image_crop: ImageCropMode,
+    /// Use compact Markdown attributes or spell out their canonical names.
+    #[arg(long, value_enum, default_value = "short")]
+    pub attribute_names: AttributeNames,
     /// Zotero data directory containing styles; omit to discover local Zotero directories.
     #[arg(long)]
     pub zotero_data_dir: Option<PathBuf>,
@@ -273,6 +276,13 @@ pub struct ConvertArgs {
     pub offline: bool,
     #[command(flatten)]
     pub logging: VerboseArgs,
+}
+
+/// Choose the public spelling of recovered formatting without changing style configuration.
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum AttributeNames {
+    Short,
+    Full,
 }
 
 /// Select cropped raster/vector files or editable Word crop attributes during import.

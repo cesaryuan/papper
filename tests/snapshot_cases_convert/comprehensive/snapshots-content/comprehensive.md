@@ -97,7 +97,7 @@ A nonempty leading cell is ordinary table content:
 | physical quantity    | $$\sqrt{b^2-4ac}$$    | \(8\)                |
 +======================+=======================+======================+
 
-: {width="auto" column_widths="138.25pt,138.3pt,138.25pt" autofit="content"}
+: {width="auto" cols="138.25pt,138.3pt,138.25pt" autofit="content"}
 
 A multirow table is not an equation layout:
 
@@ -107,7 +107,7 @@ A multirow table is not an equation layout:
 | ordinary data row                 | must remain a table               |
 +-----------------------------------+-----------------------------------+
 
-: {width="auto" column_widths="207.4pt,207.4pt" autofit="content"}
+: {width="auto" cols="207.4pt,207.4pt" autofit="content"}
 
 References: [@eq:_RefConvertTwoCell] and [@eq:_RefConvertTextLabel]; unknown target stays a link: [unknown](#_RefConvertUnknown)
 
@@ -121,7 +121,7 @@ References: [@eq:_RefConvertTwoCell] and [@eq:_RefConvertTextLabel]; unknown tar
 | 中文                                      | 20                                |
 +-------------------------------------------+-----------------------------------+
 
-: {width="auto" column_widths="207.4pt,207.4pt" autofit="content"}
+: {width="auto" cols="207.4pt,207.4pt" autofit="content"}
 
 Ordinary table bookmark stays a link: [Table 1](#_RefConvertOrdinaryTable)
 

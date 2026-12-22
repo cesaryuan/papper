@@ -608,6 +608,11 @@ pub fn normalize_docx_style_settings(
         }
         let mut entry = Map::new();
         entry.insert("style_name".to_string(), json!(name));
+        for key in ["type", "basedOn"] {
+            if let Some(value) = raw.get(key) {
+                entry.insert(key.into(), value.clone());
+            }
+        }
         entry.insert(
             "candidate_style_names".to_string(),
             json!(candidate_style_names_for(name)),

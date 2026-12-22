@@ -270,16 +270,44 @@ docxStyle:
 
 Character styles support text properties such as `fontFamily`, `fontSize`,
 `fontColor`, and `bold`. They do not support paragraph spacing, line spacing,
-alignment, indentation, or tab stops. Paragraph settings placed under a
-character style are ignored; use a paragraph style for those adjustments.
+alignment, indentation, or tab stops. A declaration with `type: character`
+rejects paragraph settings.
 Paragraph styles can configure both text properties and paragraph formatting.
 
-Use styles defined in the selected reference DOCX with the appropriate type.
-`custom-style` selects a style; it does not define its formatting, and
-`docxStyle` only configures styles already present in that reference. Add other
-named styles to your reference DOCX before configuring them. See
-[`style-configuration.md`](style-configuration.md#docx-text-styles) for supported
-fields and reference DOCX selection.
+Select an existing reference style by name or declare a new one in the
+manuscript header. A paragraph style goes on a fenced block and a character
+style goes on a span. This example shares the font and spacing across two
+paragraphs and changes only the size of the second one.
+
+```markdown
+---
+papperSettings:
+  docxStyle:
+    Cover entry:
+      type: paragraph
+      basedOn: Table Text
+      alignment: left
+      fontFamily: {chinese: 黑体, western: Times New Roman}
+      fontSize: 14pt
+      lineSpacing: 22pt
+      paragraphSpacing: {before: 0pt, after: 0pt}
+    Project code:
+      type: character
+      bold: true
+---
+
+::: {custom-style="Cover entry"}
+Project [P-10]{custom-style="Project code"}
+:::
+
+::: {custom-style="Cover entry" size="12pt"}
+Department of Engineering
+:::
+```
+
+For several manuscripts, move the `docxStyle` mapping to `style.yml`.
+See [DOCX text styles](style-configuration.md#docx-text-styles) for
+inheritance, defaults and the rules for missing styles.
 
 Explicit paragraph styles take priority over the automatic
 equation-explanation and post-table paragraph styles. These text styles do not
@@ -293,7 +321,7 @@ exception. DOCX and HTML apply these attributes to each ordinary paragraph in
 the block; no extra named style or reference DOCX edit is needed.
 
 ```markdown
-::: {alignment="center" fontSize="10pt" firstLineIndentChars="0" paragraphSpacing.after="6pt"}
+::: {align="center" size="10pt" indent-ch="0" after="6pt"}
 This paragraph is centered, uses 10pt text, has no first-line indent,
 and has 6pt spacing after it.
 
@@ -301,25 +329,27 @@ The same settings apply to this paragraph.
 :::
 ```
 
-Use the same field names and values as `docxStyle`. Attribute values are
-strings; write nested fields with dots:
+Short and full names take the same values. Mix them freely for different
+properties. Writing `size="10pt" fontSize="12pt"` on the same block is an
+error, even if both values are equal. Use full names and nested mappings in
+YAML. The fields `type` and `basedOn` belong only in named style definitions.
 
-| Attribute | Example |
-| --- | --- |
-| `fontFamily` | `fontFamily="Times New Roman"` (both font slots) |
-| `fontFamily.western`, `fontFamily.chinese` | `fontFamily.chinese="SimSun"` |
-| `fontSize` | `fontSize="10.5pt"` or `fontSize="小五"` |
-| `fontColor` | `fontColor="#005588"` |
-| `bold` | `bold="true"` or `bold="false"` |
-| `lineSpacing` | `lineSpacing="1.5"`, `lineSpacing="double"`, or `lineSpacing="18pt"` |
-| `alignment` | `alignment="left"`, `"center"`, `"right"`, `"justify"`, or `"distribute"` |
-| `firstLineIndentChars` | `firstLineIndentChars="0"` |
-| `indentation.left`, `indentation.right` | `indentation.left="0.5cm"` |
-| `indentation.firstLine`, `indentation.hanging` | `indentation.hanging="6pt"` |
-| `paragraphSpacing.before`, `paragraphSpacing.after` | `paragraphSpacing.after="6pt"` |
-| `borders` | `borders="0.75pt solid #666666"` |
-| `borders.all`, `borders.top`, `borders.bottom`, `borders.left`, `borders.right` | `borders.left="2pt solid #808080"` |
-| `borders.between`, `borders.space` | `borders.between="none" borders.space="4pt"` |
+| Short name | Full name | Example |
+| --- | --- | --- |
+| `font` | `fontFamily` | `font="Times New Roman"` (both font slots) |
+| `font-west`, `font-zh` | `fontFamily.western`, `fontFamily.chinese` | `font-zh="SimSun"` |
+| `size` | `fontSize` | `size="10.5pt"` or `size="小五"` |
+| `color` | `fontColor` | `color="#005588"` |
+| `bold` | `bold` | `bold="true"` or `bold="false"` |
+| `line` | `lineSpacing` | `line="1.5"`, `line="double"`, or `line="18pt"` |
+| `align` | `alignment` | `align="left"`, `"center"`, `"right"`, `"justify"`, or `"distribute"` |
+| `indent-ch` | `firstLineIndentChars` | `indent-ch="0"` |
+| `indent-left`, `indent-right` | `indentation.left`, `indentation.right` | `indent-left="0.5cm"` |
+| `indent`, `hanging` | `indentation.firstLine`, `indentation.hanging` | `hanging="6pt"` |
+| `before`, `after` | `paragraphSpacing.before`, `paragraphSpacing.after` | `after="6pt"` |
+| `border` | `borders` | `border="0.75pt solid #666666"` |
+| `border-all`, `border-top`, `border-bottom`, `border-left`, `border-right` | `borders.all`, `borders.top`, `borders.bottom`, `borders.left`, `borders.right` | `border-left="2pt solid #808080"` |
+| `border-mid`, `border-gap` | `borders.between`, `borders.space` | `border-mid="none" border-gap="4pt"` |
 
 Only specified fields change. Local attributes override the selected paragraph
 style, including its `docxStyle` configuration. They can be combined with
@@ -1491,10 +1521,11 @@ panel captions when it fits on a page. The last row stays with the group caption
 Customize the `TableSubfigure` table style in your reference DOCX to change the
 group's appearance; ordinary manuscript tables keep their own style.
 
-Converted panels may include `width="50%" original-width="2in" original-height="1in"`.
+Converted panels may include `width="50%" orig-w="2in" orig-h="1in"`.
 In DOCX, the percentage sets the available width. The panel keeps its original
 dimensions if it fits and scales down proportionally if needed. Remove both
-`original-` attributes to let the panel fill its allocation. An explicit height
+`orig-w` and `orig-h` (`original-width` and `original-height` in full mode)
+to let the panel fill its allocation. An explicit height
 or a physical width also overrides this behavior.
 
 For bilingual total and panel captions in HTML and DOCX, add `caption-en` to
@@ -1859,6 +1890,23 @@ For a fixed layout, use `width="12cm" autofit="fixed"`. If you specify only
 `column_widths` and omit `width`, their sum sets the total and the columns
 remain fixed even when a different AutoFit mode is configured.
 
+### Short Attribute Names for Tables and Images
+
+Use these spellings on the element indicated. For example, `: Results {cols="3cm,7cm" padding="2pt"}`
+sets table widths and cell margins. `![Detail](detail.png){width="2in" crop-l="20"}`
+keeps the displayed width and crops the left edge in DOCX. Each property can
+appear only once per element, including its aliases.
+
+| Element | Short names | Full names in the same order |
+| --- | --- | --- |
+| Table | `align`, `cols`, `row-h` | `alignment`, `column_widths`, `row_height` |
+| Table | `padding`, `pad-top`, `pad-bottom`, `pad-left`, `pad-right` | `cell_margin`, `cell_margin_top`, `cell_margin_bottom`, `cell_margin_left`, `cell_margin_right` |
+| Table | `rev-rows`, `rev-cols`, `text-style` | `revision_rows`, `revision_columns`, `custom-text-style` |
+| Image | `w`, `h`, `after` | `width`, `height`, `paragraphSpacing.after` |
+| Image | `orig-w`, `orig-h` | `original-width`, `original-height` |
+| Image | `visio-w`, `visio-h` | `visio-original-width`, `visio-original-height` |
+| Image | `crop-l`, `crop-r`, `crop-t`, `crop-b` | `crop-left`, `crop-right`, `crop-top`, `crop-bottom` |
+
 ## Importing Word Documents
 
 Use `papper convert` to import a DOCX manuscript as Markdown with adjacent media,
@@ -1874,6 +1922,19 @@ existing media: identical images reuse their filenames, while different images
 with the same filename receive a content-based suffix and updated Markdown paths.
 Existing edited images are preserved too. Reimporting the same document replaces
 its Markdown file; use a separate output directory to keep multiple Markdown versions.
+
+Convert uses short names by default (`--attribute-names short`), keeping
+Pandoc's `width` and `height` for images. To write full Markdown attribute
+names, run `papper convert existing-paper.docx -o converted --attribute-names full`.
+Both modes keep full YAML field names and the same style references.
+
+When a combination of direct formatting repeats often enough to save space,
+Convert can place it under `papperSettings.docxStyle` as `Imported 1`,
+`Imported 2` and so on. Edit a definition once to update all paragraphs with
+the corresponding `custom-style`. For a single exception add a local attribute
+such as `size="12pt"`. Adjacent paragraphs can share one block. This applies to
+recognized cover paragraphs, cover table cells and simple unnumbered body text.
+It does not recreate the original custom style hierarchy.
 
 Embedded `Visio.Drawing.15` drawings in the body retain both their VSDX file
 and the preview as an [editable Visio image](#editable-visio-drawings-in-docx).
@@ -2093,7 +2154,7 @@ For leading title sheets separated by section breaks, Convert recognizes
 centered large text with several blank lines and simple borderless tables.
 It turns empty lines into estimated paragraph spacing and retains fonts, sizes,
 alignment, column widths, and active section grids. Edit the generated paragraph
-blocks and `column_widths` to fine-tune the result. Floating objects, merged
+blocks and `cols` (`column_widths`) to fine-tune the result. Floating objects, merged
 layout cells, and mixed formatting within a line may require manual adjustment.
 For documents with a character grid, Word's character width compatibility
 setting becomes `papperSettings.docxBalanceCharacterWidths` when present.
@@ -2114,7 +2175,7 @@ single spacing for figures. Convert imports zero gaps for a caption or table
 text style only when most sampled paragraphs explicitly set both gaps to zero,
 directly or through their styles. Unspecified gaps retain the build defaults.
 In a single-column bilingual figure table, a blank paragraph immediately below
-the picture can become a local `paragraphSpacing.after` on that picture.
+the picture can become a local `after` (`paragraphSpacing.after`) on that picture.
 These settings affect the converted manuscript. Reflow, rebuilt references,
 and regenerated equations can still change pagination.
 

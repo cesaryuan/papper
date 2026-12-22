@@ -153,8 +153,7 @@ pub(super) fn normalized_style_spec(record: &Map<String, Value>) -> StyleSpec {
             .map(str::to_owned),
         bold: record.get("bold").and_then(Value::as_bool),
         color,
-        // LayoutLength historically subclasses int, so the HTML renderer
-        // emits its point count as a unitless multiple. Keep output stable.
+        // Fixed lengths use integer EMUs. Only proportional spacing is unitless.
         line_height: record
             .get("line_spacing")
             .and_then(Value::as_f64)
@@ -163,7 +162,7 @@ pub(super) fn normalized_style_spec(record: &Map<String, Value>) -> StyleSpec {
                     .get("line_spacing")
                     .is_some_and(|value| value.is_i64() || value.is_u64())
                 {
-                    general(value / 12700.0)
+                    format!("{}pt", general(value / 12700.0))
                 } else {
                     general(value)
                 }
@@ -176,18 +175,8 @@ pub(super) fn normalized_style_spec(record: &Map<String, Value>) -> StyleSpec {
             .map(str::to_owned),
         first_line: number("first_line_indent_chars")
             .map(|value| format!("{}em", general(value)))
-            .or_else(|| {
-                number("first_line_indent").map(|value| {
-                    // Unary negation historically drops LayoutLength's .pt;
-                    // hanging overrides therefore render EMUs as plain points.
-                    let points = if record.contains_key("hanging_indent_display") {
-                        value
-                    } else {
-                        value / 12700.0
-                    };
-                    format!("{}pt", general(points))
-                })
-            }),
+            // A hanging indent is stored as a negative first-line length in EMUs too.
+            .or_else(|| length("first_line_indent").map(|points| format!("{}pt", general(points)))),
         left: length("left_indent"),
         right: length("right_indent"),
         paragraph_borders: record

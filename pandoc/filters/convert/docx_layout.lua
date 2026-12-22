@@ -16,6 +16,7 @@ local toc = dofile(pandoc.path.join {directory, 'docx_layout_toc.lua'})
 local toc_styles = dofile(pandoc.path.join {directory, 'docx_layout_toc_styles.lua'})
 local images = dofile(pandoc.path.join {directory, 'docx_layout_images.lua'})
 local cover = dofile(pandoc.path.join {directory, 'docx_layout_cover.lua'})
+local reuse = dofile(pandoc.path.join {directory, 'docx_layout_reuse.lua'})
 local tables = dofile(pandoc.path.join {directory, 'docx_layout_tables.lua'})
 local spacing = dofile(pandoc.path.join {directory, 'docx_layout_spacing.lua'})
 local R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -450,7 +451,12 @@ function Pandoc(document)
     insert_marker(picture, marker({imageGap=cover.blank_spacing(blank, styles, property)}))
     image_count = image_count + 1
   end)
-  local covers = cover.mark(body, sections, styles, property, heading_level, insert_marker, marker)
+  local covers = {}
+  cover.mark(body, sections, styles, property, heading_level, insert_marker, function(record)
+    covers[#covers+1] = record
+    return marker(record)
+  end)
+  local direct_count, generated = reuse.collect(document.meta, body, styles, property, heading_level, covers, insert_marker, marker)
   local numbered = outline.import(document.meta, body, entries['word/numbering.xml'], function(paragraph, name)
     return property(paragraph, name, styles)
   end)
@@ -711,7 +717,7 @@ function Pandoc(document)
   local first = sections[1]
   manifest.initial = had_story or #sections > 1 or first.pageStart ~= nil or first.pageFormat ~= nil
     or first.differentFirstPage == 'true' or first.gridType == 'linesAndChars' or first.gridType == 'snapToChars'
-  local has_layout = manifest.initial or serial > #references + border_count + refs_count + sequence_count + image_count + table_count
+  local has_layout = manifest.initial or serial > #references + border_count + refs_count + sequence_count + image_count + table_count + direct_count
   -- Directory-only imports must not override the manuscript's default page stories.
   local before_toc = serial
   rewritten = toc.mark(rewritten, function(record) return marker_paragraph(body, marker(record)) end)
@@ -749,7 +755,8 @@ function Pandoc(document)
   if initial_token then parsed.blocks:insert(1, pandoc.Para {pandoc.Str(initial_token)}) end
   parsed = recover_markers(parsed, prefix, records)
   if image_count > 0 then parsed = images.restore(parsed, records, entries) end
-  if covers then parsed = cover.restore(parsed, records) end
+  if #covers > 0 or direct_count > 0 then parsed = cover.restore(parsed, records) end
+  if next(generated) then parsed.blocks = reuse.merge(parsed.blocks, generated) end
   if has_toc then parsed.blocks = toc.restore(parsed.blocks, records) end
   if has_layout then parsed.meta['papper-convert-layout'] = pandoc.MetaString(pandoc.json.encode(manifest)) end
   return parsed

@@ -21,7 +21,7 @@ papperSettings:
 |                       | 435282.033            | Moderate connectivity     |
 +-----------------------+-----------------------+---------------------------+
 
-: 基于复杂网络理论的鲁棒性度量 {#tbl:fuzz-1-3 original-number="表1‑3" width="auto" column_widths="144pt,144pt,144pt" autofit="content"}
+: 基于复杂网络理论的鲁棒性度量 {#tbl:fuzz-1-3 original-number="表1‑3" width="auto" cols="144pt,144pt,144pt" autofit="content"}
 
 A plain text reference to an anchored picture: see [@fig:_RefMixed].
 

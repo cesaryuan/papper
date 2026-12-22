@@ -280,7 +280,8 @@ pub(super) fn read_reference_styles_with_overrides(
     xml: &str,
     records: &[Map<String, Value>],
 ) -> Result<ReferenceStyles> {
-    let document = Document::parse(xml).context("Cannot parse reference Word styles")?;
+    let xml = crate::docx::named_styles::reference_xml(xml, records)?;
+    let document = Document::parse(&xml).context("Cannot parse reference Word styles")?;
     let root = document.root_element();
     let defaults_node = child(root, "docDefaults");
     let paragraph = defaults_node

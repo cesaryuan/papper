@@ -23,12 +23,12 @@ papperSettings:
 
 Control before the formatted block.
 
-::::: {#local-format .example somekey="preserved" custom-style="Quote" fontSize="10pt" fontColor="#005588" bold="false" alignment="center" firstLineIndentChars="0" lineSpacing="18pt" paragraphSpacing.before="3pt" paragraphSpacing.after="6pt" indentation.left="0.5cm" fontFamily="Times New Roman"}
+::::: {#local-format .example somekey="preserved" custom-style="Quote" size="10pt" color="#005588" bold="false" align="center" indent-ch="0" line="18pt" before="3pt" after="6pt" indent-left="0.5cm" font="Times New Roman"}
 Outer paragraph with **bold words**, *emphasis*, [revision words]{custom-style="Revision Char"}, and [a link](https://example.org).
 
 Another outer paragraph with a note.[^scope]
 
-::: {alignment="right" paragraphSpacing.after="0pt" indentation.hanging="6pt" fontFamily.chinese="SimSun"}
+::: {alignment="right" after="0pt" hanging="6pt" font-zh="SimSun"}
 Inner paragraph inherits size, color, font and exact line spacing.
 :::
 
@@ -81,7 +81,7 @@ First paragraph of a connected named-style box.
 
 Second paragraph of the same box, with **bold** text.
 
-::: {borders.bottom="1.5pt wave #BB5500"}
+::: {border-bottom="1.5pt wave #BB5500"}
 Local wave bottom overrides the named style only on this paragraph.
 :::
 

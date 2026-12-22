@@ -8,6 +8,7 @@ mod formatting;
 mod image_crops;
 mod lists;
 mod mathtype;
+pub(crate) mod named_styles;
 mod native;
 mod note_marks;
 mod ole;

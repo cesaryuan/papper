@@ -9,6 +9,7 @@
 local directory = pandoc.path.directory(PANDOC_SCRIPT_FILE)
 local attributes = dofile(pandoc.path.join {directory, 'element_attributes.lua'})
 local catalog = attributes.load(pandoc.path.join {directory, 'element-attributes.json'})
+local read_div = attributes.reader(catalog.div)
 local roots = {}
 for key in pairs(catalog.div.properties) do
   if key ~= 'custom-style' then roots[key:match('^[^.]+')] = true end
@@ -21,6 +22,7 @@ end
 
 -- Keep only typography attributes; IDs, classes and unrelated attributes retain their meaning.
 local function local_attributes(div)
+  read_div(div)
   local attributes, consumed = {}, {}
   for key, value in pairs(div.attributes) do
     if roots[key:match('^[^.]+')] then
@@ -114,8 +116,14 @@ end
 function Pandoc(document)
   if FORMAT ~= 'docx' and not FORMAT:match('html') then return document end
   document.blocks = process_blocks(document.blocks, {}, 'Body Text')
-  return document:walk({Note = function(note)
-    note.content = process_blocks(note.content, {}, 'Footnote Text')
-    return note
-  end})
+  -- Page stories are parsed after the main alias pass. Include their images and
+  -- tables here so a header using crop-b has the same crop as an inline picture.
+  return document:walk({
+    Image = attributes.reader(catalog.image),
+    Table = attributes.reader(catalog.table),
+    Note = function(note)
+      note.content = process_blocks(note.content, {}, 'Footnote Text')
+      return note
+    end,
+  })
 end

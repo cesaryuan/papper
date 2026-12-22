@@ -80,6 +80,9 @@ fn typography_properties(
             let help = field_help(help, property.name)?;
             let mut schema = help.annotations();
             schema["type"] = schema_types(property.types);
+            if property.name == "type" {
+                schema["enum"] = json!(["paragraph", "character"]);
+            }
             if !property.children.is_empty() {
                 schema["properties"] =
                     json!(typography_properties(property.children, &help.children)?);

@@ -2,13 +2,13 @@
 subfigGrid: true
 papperSettings:
   docxHeader:
-    content: '![](colors.png "Header"){width="1in" crop-bottom="25"}'
+    content: '![](colors.png "Header"){w="1in" crop-b="25"}'
     alignment: left
 ---
 
 # Editable rectangular crops
 
-An inline detail ![](colors.png "Inline"){width="0.5in" crop-left="25" crop-right="25"} keeps the original embedded.
+An inline detail ![](colors.png "Inline"){width="0.5in" crop-l="25" crop-right="25"} keeps the original embedded.
 
 ![Top detail.](colors.png "Standalone"){#fig:detail width="2in" crop-top="20" crop-bottom="10"}
 

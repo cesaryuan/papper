@@ -12,6 +12,47 @@ function attributes.load(path)
   return pandoc.json.decode(source)
 end
 
+--- Compile per-element spellings once. The first alias is the preferred Markdown form.
+function attributes.spellings(element)
+  local canonical, short = {}, {}
+  for name, property in pairs(element.properties) do
+    for index, alias in ipairs(property.aliases or {}) do
+      canonical[alias] = name
+      -- The historical hyphen/underscore variants are already understood by
+      -- their consumers. Preserve their spelling in HTML data attributes.
+      if index == 1 and alias:gsub('_','-') ~= name:gsub('_','-') then short[name] = alias end
+    end
+  end
+  return canonical, short
+end
+
+--- Rewrite only known keys, preserving unrelated attributes, order, identifiers and classes.
+function attributes.rename(element, names, equivalents)
+  local pairs_out, seen, changed = {}, {}, false
+  for key, value in pairs(element.attributes) do
+    local name = names[key] or key
+    local property = equivalents and equivalents[key] or name
+    if seen[property] then
+      error(('Duplicate %s attribute: %s and %s refer to %s'):format(element.t, seen[property], key, property))
+    end
+    seen[property] = key
+    changed = changed or name ~= key
+    pairs_out[#pairs_out+1] = {name, value}
+  end
+  if changed then
+    element.attr = pandoc.Attr(element.identifier, element.classes, pairs_out)
+    return element
+  end
+end
+
+--- Expand compact keys and detect duplicates across all accepted spellings.
+function attributes.reader(definition)
+  local equivalents, short = attributes.spellings(definition)
+  local names = {}
+  for key, alias in pairs(short) do names[alias] = key end
+  return function(element) return attributes.rename(element, names, equivalents) end
+end
+
 --- Use the same Word section formats for conversion, validation and editor completion.
 function attributes.page_formats(catalog)
   local formats = {}

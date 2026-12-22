@@ -21,7 +21,7 @@ papperSettings:
 |                       | 435282.033            | Moderate connectivity     |
 +-----------------------+-----------------------+---------------------------+
 
-: 表1‑3 基于复杂网络理论的鲁棒性度量 {width="auto" column_widths="144pt,144pt,144pt" autofit="content"}
+: 表1‑3 基于复杂网络理论的鲁棒性度量 {width="auto" cols="144pt,144pt,144pt" autofit="content"}
 
 A plain text reference to an anchored picture: see Fig. 2.
 

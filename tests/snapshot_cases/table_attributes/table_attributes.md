@@ -28,7 +28,7 @@ The paragraph after the table should retain its post-table style.
 | Styled cell | **Bold** and *italic* text |
 | Merged cell | !<! |
 
-: Custom cell paragraphs with an independent table style. {#tbl:text-style custom-style="TableNoBorder" custom-text-style="Body Text" revision_rows="2" column_widths="100pt,180pt" autofit="fixed"}
+: Custom cell paragraphs with an independent table style. {#tbl:text-style custom-style="TableNoBorder" text-style="Body Text" rev-rows="2" cols="100pt,180pt" autofit="fixed"}
 
 This paragraph keeps its post-table style.
 

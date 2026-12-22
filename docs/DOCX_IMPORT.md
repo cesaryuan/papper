@@ -20,6 +20,19 @@ converted/
 
 Only images still needed by the Markdown are saved. MathType recovery does not require a MathType installation.
 
+By default, Convert writes short Markdown attributes such as `align`, `size`,
+`cols` and `crop-l`. Native image dimensions keep `width` and `height`.
+Use `papper convert existing-paper.docx -o converted --attribute-names full`
+to write the long forms. Both modes use the same full YAML keys.
+
+Repeated direct formatting in recognized cover layouts and plain unnumbered
+paragraphs can become a reusable `Imported N` paragraph style when this saves
+space. Cover cells inherit `Table Text` and ordinary paragraphs inherit
+`Body Text`. Edit `papperSettings.docxStyle` to update all uses, or add a local
+override such as `::: {custom-style="Imported 1" size="12pt"}`. A single block
+can contain several consecutive paragraphs. These generated names describe
+shared formatting and do not recover the source document's custom style tree.
+
 For an embedded `Visio.Drawing.15` object in the body, keep both the preview
 and the accompanying VSDX. For example, `![](media/layout.emf){visio="media/layout.vsdx"}`
 embeds the editable package when building DOCX. Other formats and builds with
@@ -27,8 +40,8 @@ an unavailable drawing use the preview. Refresh the preview separately after
 changing the VSDX. Linked objects, legacy VSD files, and cropped previews
 do not round-trip as editable drawings.
 
-For scaled drawings, keep the imported `visio-original-width` and
-`visio-original-height` together. They let Word retain the scale when it
+For scaled drawings, keep the imported `visio-w` and `visio-h` together
+(`visio-original-width` and `visio-original-height` in full mode). They let Word retain the scale when it
 refreshes embedded content on open. Adjust `width` and `height` to change
 the displayed dimensions. See [editable Visio drawings](manuscript-syntax.md#editable-visio-drawings-in-docx).
 
@@ -168,7 +181,7 @@ Convert also preserves individual column widths when the Word grid is complete.
 For example, `width="100%"` follows
 the text area after a margin change, while `width="12cm"` requests a physical
 width. With `autofit="content"`, Word may adjust the saved columns for new
-content. Remove `width` and keep `column_widths` to lock the saved columns.
+content. Remove `width` and keep `cols` (`column_widths`) to lock the saved columns.
 The same attributes appear on a separate `: {...}` line for a captionless table.
 Figures, equation layouts and title sheets keep their own layout rules.
 
@@ -189,7 +202,7 @@ Import recognizes common manuscript layouts:
 - Sequential images and child captions with a unique numbered overall caption.
 - Inline images wider than 2 inches, which are moved after their paragraph as separate figures.
 
-English caption prefixes are case-insensitive and allow a trailing period. Caption text and supported formatting are retained. Figure grid widths become percentages; original dimensions remain available in `original-width` and `original-height` attributes.
+English caption prefixes are case-insensitive and allow a trailing period. Caption text and supported formatting are retained. Figure grid widths become percentages. Original dimensions remain available in `orig-w` and `orig-h` (`original-width` and `original-height` in full mode).
 
 DOCX uses both original dimensions to avoid enlarging imported panels beyond
 their source size. A smaller column scales the panel down proportionally.
