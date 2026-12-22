@@ -4,6 +4,14 @@
 local xml = dofile(pandoc.path.join {pandoc.path.directory(PANDOC_SCRIPT_FILE), 'docx_layout_xml.lua'})
 local images = {}
 
+--- Keep the object's unscaled size to the nearest twip, independent of its preview.
+local function original_size(object, axis)
+  local twips = tonumber(xml.attr(object, axis) or '')
+  if twips and twips > 0 and twips <= 2147483647 and twips % 1 == 0 then
+    return ('%.2f'):format(twips / 20):gsub('%.?0+$', '') .. 'pt'
+  end
+end
+
 --- Attach a marker only to a local VSDX with a visible inline preview.
 function images.mark_visio(body, entries, rels, resolve, marker)
   if not entries['word/document.xml']:find('Visio.Drawing.15', 1, true) then return 0 end
@@ -30,7 +38,8 @@ function images.mark_visio(body, entries, rels, resolve, marker)
         if not path:lower():match('^word/embeddings/[^/]+%.vsdx$') or not entries[path] then goto continue end
         local style = xml.attr(shape,'style') or ''
         local token = marker({visio=path, width=style:match('width:%s*([%d%.]+pt)'),
-          height=style:match('height:%s*([%d%.]+pt)')})
+          height=style:match('height:%s*([%d%.]+pt)'),
+          originalWidth=original_size(object, 'dxaOrig'), originalHeight=original_size(object, 'dyaOrig')})
         -- The DOCX reader ignores sibling text inside an object run.
         table.insert(paragraph.children, index, xml.word(run, 'r', {xml.word(run, 't', {token})}))
         count = count + 1
@@ -63,6 +72,10 @@ function images.restore(doc, records, entries)
           image.attributes.visio = path
           if info.width and info.height then
             image.attributes.width, image.attributes.height = info.width, info.height
+          end
+          if info.originalWidth and info.originalHeight then
+            image.attributes['visio-original-width'] = info.originalWidth
+            image.attributes['visio-original-height'] = info.originalHeight
           end
           inlines[index + 1] = image
         end

@@ -1,6 +1,6 @@
 -- Keep ![](diagram.emf){visio="diagram.vsdx"} editable in Word.
--- Stage exact package bytes beside the temporary writer output. Only an opaque
--- content ID crosses the DOCX writer, never a local path supplied in an image title.
+-- Stage exact package bytes beside the temporary writer output. Each occurrence
+-- carries a content ID and its own dimensions, never a local staging path.
 local resource = dofile(pandoc.path.join {
   pandoc.path.directory(PANDOC_SCRIPT_FILE), '../shared/filter_resources.lua',
 })
@@ -34,7 +34,10 @@ function Pandoc(doc)
         pandoc.system.write_file(PANDOC_STATE.output_file .. '.' .. key .. '.vsdx', bytes)
         staged[key] = true
       end
-      image.title = 'PAPPER_VISIO:' .. key .. ':' .. image.title
+      local width, height = image.attributes['visio-original-width'], image.attributes['visio-original-height']
+      image.title = 'PAPPER_VISIO:' .. pandoc.json.encode({
+        key=key, title=image.title, original=width and height and {width, height} or nil,
+      })
       return image
     end,
   })

@@ -4,10 +4,29 @@
 use super::package::Package;
 use super::xml::Element;
 use anyhow::Result;
+use serde::Deserialize;
+use std::io::{Cursor, Read};
 use std::path::Path;
 
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const MARKER: &str = "PAPPER_VISIO:";
+
+/// Keep geometry per occurrence, even when several pictures share one staged file.
+#[derive(Deserialize)]
+struct VisioMarker {
+    key: String,
+    title: String,
+    original: Option<[String; 2]>,
+}
+
+/// Only a complete pair of positive physical lengths can describe the original OLE object.
+fn original_twips(dimensions: [String; 2]) -> Option<[i32; 2]> {
+    let [width, height] = dimensions.map(|s| {
+        let value = super::formatting::length_twips(&s.into()).ok()?;
+        i32::try_from(value).ok().filter(|&v| v > 0)
+    });
+    Some([width?, height?])
+}
 
 /// Append a package relationship using the parent's namespace qualification.
 pub(super) fn relationship(root: &mut Element, id: &str, kind: &str, target: &str) {
@@ -144,12 +163,70 @@ pub(super) fn object(
     object
 }
 
-/// Accept a staged drawing only when it contains a Visio document and package declarations.
-fn is_drawing(bytes: &[u8]) -> bool {
-    zip::ZipArchive::new(std::io::Cursor::new(bytes)).is_ok_and(|archive| {
-        archive.index_for_name("visio/document.xml").is_some()
-            && archive.index_for_name("[Content_Types].xml").is_some()
-    })
+/// Estimate the unscaled page for older Markdown that only retained the preview size.
+fn visio_page_twips(archive: &mut zip::ZipArchive<Cursor<&[u8]>>) -> Option<[i32; 2]> {
+    let mut xml = String::new();
+    archive
+        .by_name("visio/pages/pages.xml")
+        .ok()?
+        .read_to_string(&mut xml)
+        .ok()?;
+    let pages = roxmltree::Document::parse(&xml).ok()?;
+    let page = pages.root_element().children().find(|node| {
+        node.has_tag_name("Page") && !matches!(node.attribute("Background"), Some("1" | "true"))
+    })?;
+    let sheet = page
+        .children()
+        .find(|node| node.has_tag_name("PageSheet"))?;
+    let cell = |name: &str| {
+        sheet
+            .children()
+            .find(|node| node.has_tag_name("Cell") && node.attribute("N") == Some(name))?
+            .attribute("V")?
+            .parse::<f64>()
+            .ok()
+    };
+    // Visio stores lengths in inches even when the page displays metric units.
+    let scale = cell("PageScale").unwrap_or(1.) / cell("DrawingScale").unwrap_or(1.);
+    let [width, height] = ["PageWidth", "PageHeight"].map(|name| {
+        let twips = (cell(name)? * scale * 1440.).round();
+        // Refreshed Visio objects include approximately one point around each page edge.
+        (1.0..=f64::from(i32::MAX - 40))
+            .contains(&twips)
+            .then(|| twips as i32 + 40)
+    });
+    Some([width?, height?])
+}
+
+/// The embedded package can be valid even when its page dimensions are unknown.
+struct VisioSource {
+    bytes: Vec<u8>,
+    original: Option<[i32; 2]>,
+}
+
+/// Reject non-Visio packages and prefer Word's exact measurements over page estimates.
+fn visio_source(bytes: Vec<u8>, original: Option<[String; 2]>) -> Option<VisioSource> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).ok()?;
+    archive.index_for_name("visio/document.xml")?;
+    archive.index_for_name("[Content_Types].xml")?;
+    let original = original
+        .and_then(original_twips)
+        .or_else(|| visio_page_twips(&mut archive));
+    Some(VisioSource { bytes, original })
+}
+
+/// Word rounds OLE scale to thousandths. Step down if rounding would widen the preview.
+fn visio_display(width: f64, height: f64, original: Option<[i32; 2]>) -> (f64, f64) {
+    if let Some([x, _]) = original {
+        let step = f64::from(x) / 20_000.;
+        let scale = width / step;
+        // Ignore changes below a single twip to avoid shrinking an already fitting object.
+        if scale >= 1. && scale.round() * step >= width + 0.05 {
+            let fitted = scale.floor() * step;
+            return (fitted, height * fitted / width);
+        }
+    }
+    (width, height)
 }
 
 /// Replace only marked inline drawings. Keep the picture if its source is missing or damaged.
@@ -173,11 +250,15 @@ pub(super) fn embed_visio(package: &mut Package, input: &Path) -> Result<bool> {
         let Some(inline) = drawing.child("wp:inline") else {
             return;
         };
-        let Some((key, title)) = inline
+        let Some(VisioMarker {
+            key,
+            title,
+            original,
+        }) = inline
             .child("wp:docPr")
             .and_then(|p| p.attr("title"))
             .and_then(|s| s.strip_prefix(MARKER))
-            .and_then(|s| s.split_once(':'))
+            .and_then(|s| serde_json::from_str(s).ok())
         else {
             return;
         };
@@ -200,13 +281,14 @@ pub(super) fn embed_visio(package: &mut Package, input: &Path) -> Result<bool> {
         };
         let mut staged = input.as_os_str().to_owned();
         staged.push(format!(".{key}.vsdx"));
-        let bytes = std::fs::read(staged).ok().filter(|data| is_drawing(data));
+        let source = std::fs::read(staged)
+            .ok()
+            .and_then(|bytes| visio_source(bytes, original));
         changed = true;
-        let (Some(image), Some(width), Some(height), Some(bytes)) =
-            (preview, dimension("cx"), dimension("cy"), bytes)
+        let (Some(image), Some(width), Some(height), Some(VisioSource { bytes, original })) =
+            (preview, dimension("cx"), dimension("cy"), source)
         else {
             eprintln!("[WARN] Cannot embed Visio drawing, keeping the preview");
-            let title = title.to_owned();
             drawing.visit_mut(&mut |node| {
                 if node.attr("title").is_some_and(|t| t.starts_with(MARKER)) {
                     if title.is_empty() {
@@ -235,9 +317,14 @@ pub(super) fn embed_visio(package: &mut Package, input: &Path) -> Result<bool> {
             &rid,
             &format!("PapperVisio{serial}"),
             &format!("_{}", 1700000000 + serial),
-            (width, height),
-            title,
+            visio_display(width, height, original),
+            &title,
         );
+        // Reusing the preview dimensions here tells Word to reload the drawing at 100%.
+        if let Some([width, height]) = original {
+            drawing.set("w:dxaOrig", width);
+            drawing.set("w:dyaOrig", height);
+        }
         drawing.attrs.remove("w14:anchorId");
         relationship(&mut rels, &rid, "package", &part[5..]);
         content_type_override(

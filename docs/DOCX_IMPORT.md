@@ -27,6 +27,11 @@ an unavailable drawing use the preview. Refresh the preview separately after
 changing the VSDX. Linked objects, legacy VSD files, and cropped previews
 do not round-trip as editable drawings.
 
+For scaled drawings, keep the imported `visio-original-width` and
+`visio-original-height` together. They let Word retain the scale when it
+refreshes embedded content on open. Adjust `width` and `height` to change
+the displayed dimensions. See [editable Visio drawings](manuscript-syntax.md#editable-visio-drawings-in-docx).
+
 Word headings without automatic numbering get `.unnumbered`, so rebuilding the
 Markdown keeps headings such as an abstract unnumbered even when section
 numbering is enabled. Convert preserves heading anchors and any numbering typed

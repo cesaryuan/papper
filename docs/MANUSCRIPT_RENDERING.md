@@ -489,6 +489,26 @@ is inline; description blocks retain their structure for later media and
 cross-reference processing. Physical source widths are replaced by the
 ordinary `.equation-terms` rendering rules on rebuild.
 
+## Visio geometry on Word startup
+
+For an inline Visio object, `w:dxaOrig` and `w:dyaOrig` give the unscaled
+extent in twips. The VML shape gives its displayed size. Using the displayed
+size for both makes Word restore the drawing at 100% during automatic field
+updates on open. A PDF export from a copy with startup updates disabled can
+hide this defect even after an explicit field update.
+
+Convert carries each object's original dimensions alongside its preview.
+The DOCX writer uses the laid-out preview for the shape and preserves the
+original pair independently. Word rounds the scale in steps of 0.1%, so a
+preview that would grow by at least a twip uses the next smaller step on both
+axes. For older manuscripts without the pair, the first foreground VSDX page
+provides an estimate including the drawing scale and approximately one point
+of border on each side. If neither measurement is available, the preview
+dimensions remain the only size available.
+
+For a Word regression check, open an unmodified copy with automatic updates
+enabled and compare the inline object widths to the actual text area.
+
 ## MathType Conversion and Preview Geometry
 
 Conversion orchestration and caches are managed by

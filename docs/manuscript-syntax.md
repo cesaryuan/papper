@@ -1329,6 +1329,19 @@ Word can open the embedded copy with Visio. Other output formats display the pre
 ![Sensor layout](media/layout.emf){#fig:sensors width="12cm" visio="media/layout.vsdx"}
 ```
 
+When importing a scaled drawing, `papper convert` also keeps the original
+Visio dimensions if Word recorded them.
+
+```markdown
+![Sensor layout](media/layout.emf){visio="media/layout.vsdx" width="90pt" height="45pt" visio-original-width="360pt" visio-original-height="180pt"}
+```
+
+This drawing stays at one quarter of its original size when Word refreshes
+it on opening the DOCX. To resize the picture, change `width` and `height`
+and leave both `visio-original-` values unchanged. For older manuscripts
+without this pair, Papper estimates the size from the first foreground page
+of the VSDX when possible. Reimport the original DOCX for the closest match.
+
 Keep both files with the manuscript. After editing the VSDX, refresh its preview
 separately. Edits to the object inside an exported DOCX stay in that copy.
 If the drawing is missing or cannot be recognized, the preview remains visible.

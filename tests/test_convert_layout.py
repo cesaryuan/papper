@@ -543,13 +543,21 @@ def test_convert_visio_with_shared_preview(
         package.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                          '<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/></Types>')
         package.writestr("visio/document.xml", '<VisioDocument xmlns="http://schemas.microsoft.com/office/visio/2012/main"/>')
+        package.writestr("visio/pages/pages.xml", """
+            <Pages xmlns="http://schemas.microsoft.com/office/visio/2012/main">
+              <Page ID="0"><PageSheet>
+                <Cell N="PageWidth" V="10"/><Cell N="PageHeight" V="5"/>
+                <Cell N="PageScale" V="1"/><Cell N="DrawingScale" V="2"/>
+              </PageSheet></Page>
+            </Pages>""")
     drawing = Part(PackURI("/word/embeddings/sketch.vsdx"), "application/vnd.ms-visio.drawing", data.getvalue())
     oid = document.part.relate_to(drawing, RT.PACKAGE)
     run = document.add_paragraph().add_run()
     run._r.append(etree.fromstring(f"""
         <w:object xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
                   xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"
-                  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                  w:dxaOrig="7201" w:dyaOrig="3600">
           <v:shape id="diagram" style="width:90pt;height:45pt"><v:imagedata r:id="{rid}"/></v:shape>
           <o:OLEObject Type="Embed" ProgID="Visio.Drawing.15" ShapeID="diagram" r:id="{oid}"/>
         </w:object>"""))
@@ -572,10 +580,26 @@ def test_convert_visio_with_shared_preview(
     result = Document(output / "out.docx")
     assert len(result.inline_shapes) == 1
     obj, = result.element.iter(qn("w:object"))
+    # Word recalculates scale from both sizes when it refreshes the embedded drawing.
+    assert (obj.get(qn("w:dxaOrig")), obj.get(qn("w:dyaOrig"))) == ("7201", "3600")
+    assert obj.find("{urn:schemas-microsoft-com:vml}shape").get("style") == "width:90pt;height:45pt"
     ole = obj.find("{urn:schemas-microsoft-com:office:office}OLEObject")
     assert ole.get("ProgID") == "Visio.Drawing.15"
     relation = result.part.rels[ole.get(qn("r:id"))]
     assert relation.reltype == RT.PACKAGE and relation.target_part.blob == data.getvalue()
+    # Reuse the same package at a smaller size and in the older, display-only syntax.
+    resized = images.splitlines()[-1].replace('width="90pt"', 'width="72pt"').replace('height="45pt"', 'height="36pt"')
+    legacy = f'![](media/image1.png "Layout: A"){{visio="media/{source.name}" width="90pt" height="45pt"}}'
+    (output / "edited.md").write_text(f"{resized}\n\n{legacy}\n", encoding="utf-8")
+    run_papper(rust_executable, output, "build", "docx", "edited.md", "--no-mathtype", "-o", "edited.docx")
+    edited, estimated = Document(output / "edited.docx").element.iter(qn("w:object"))
+    assert (edited.get(qn("w:dxaOrig")), edited.get(qn("w:dyaOrig"))) == ("7201", "3600")
+    assert edited.find("{urn:schemas-microsoft-com:vml}shape").get("style") == "width:72pt;height:36pt"
+    assert int(estimated.get(qn("w:dxaOrig"))) / 20 == pytest.approx(360, abs=3)
+    assert int(estimated.get(qn("w:dyaOrig"))) / 20 == pytest.approx(180, abs=3)
+    assert estimated.find(".//{urn:schemas-microsoft-com:vml}imagedata").get(
+        "{urn:schemas-microsoft-com:office:office}title"
+    ) == "Layout: A"
     source.unlink()
     run_papper(rust_executable, output, "build", "docx", "headings.md", "--no-mathtype", "-o", "fallback.docx")
     assert len(Document(output / "fallback.docx").inline_shapes) == 2
