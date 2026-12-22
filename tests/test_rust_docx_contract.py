@@ -268,7 +268,9 @@ def test_native_mathtype_preserves_failed_formulas_layout_and_invalidates_corrup
     from zipfile import ZipFile, ZIP_DEFLATED
 
     document = Document()
-    formulas = [("inline", "x_1"), ("display", r"\frac{"), ("display", "y+2"), ("inline", "x_1")]
+    # A failed editable translation falls back to OMML. A rejected preview is fatal.
+    unsupported = r"\cfrac[l]{a}{b}"
+    formulas = [("inline", "x_1"), ("display", unsupported), ("display", "y+2"), ("inline", "x_1")]
     for style, latex in formulas:
         paragraph = document.add_paragraph()
         marker = paragraph.add_run(f"MTLATEX:{style}:{latex}")
@@ -301,10 +303,16 @@ def test_native_mathtype_preserves_failed_formulas_layout_and_invalidates_corrup
                  native_resources / "mathtype/Times+Symbol 12.eqp")
     environment = {**os.environ, "PAPPER_RESOURCE_ROOT": str(native_resources), "PAPPER_HOME": str(tmp_path / "home")}
 
+    def run_converter() -> subprocess.CompletedProcess[str]:
+        """Run the native converter against the current source and existing output."""
+        return subprocess.run(
+            [str(rust_mathtype_converter), str(source), str(target), str(metadata), str(tmp_path)],
+            env=environment, capture_output=True, text=True, encoding="utf-8", timeout=90,
+        )
+
     def convert() -> dict:
-        """Build through the native runner and return its artifact-level conversion report."""
-        result = subprocess.run([str(rust_mathtype_converter), str(source), str(target), str(metadata), str(tmp_path)],
-                                env=environment, capture_output=True, text=True, encoding="utf-8", timeout=90)
+        """Read the conversion report for a successful publication."""
+        result = run_converter()
         assert result.returncode == 0, result.stdout + result.stderr
         return json.loads(result.stdout.strip())
 
@@ -319,7 +327,7 @@ def test_native_mathtype_preserves_failed_formulas_layout_and_invalidates_corrup
               "m": "http://schemas.openxmlformats.org/officeDocument/2006/math",
               "o": "urn:schemas-microsoft-com:office:office"}
         assert xml.xpath("count(.//o:OLEObject)", namespaces=ns) == 3
-        assert xml.xpath(".//m:oMath//m:t/text()", namespaces=ns) == [r"\frac{"]
+        assert xml.xpath(".//m:oMath//m:t/text()", namespaces=ns) == [unsupported]
         for index in (0, 2, 3):
             ole = archive.read(f"word/embeddings/mathtype_formula_{index + 1}.bin")
             wmf = archive.read(f"word/media/mathtype_formula_{index + 1}.wmf")
@@ -345,6 +353,13 @@ def test_native_mathtype_preserves_failed_formulas_layout_and_invalidates_corrup
     with ZipFile(target) as archive:
         assert archive.read("word/embeddings/mathtype_formula_1.bin") == original_parts[0][0]
         assert archive.read("word/media/mathtype_formula_1.wmf") == original_parts[0][1]
+    previous = target.read_bytes()
+    document.paragraphs[1].runs[0].text = r"MTLATEX:display:\frac{"
+    document.save(source)
+    error = run_converter()
+    assert error.returncode != 0
+    assert "typst preview failed for equation 2" in error.stderr and r"\frac{" in error.stderr
+    assert target.read_bytes() == previous
 
 
 def test_markdown_mathtype_build_preserves_control_space_and_supports_mspace(
@@ -355,6 +370,7 @@ def test_markdown_mathtype_build_preserves_control_space_and_supports_mspace(
     from zipfile import ZipFile
     import io
     import olefile
+    import re
 
     source = tmp_path / "spacing.md"
     source.write_text(r"""---
@@ -370,6 +386,12 @@ $$\left\{ \begin{aligned}
 $$\mathcal{L}_{adv} = \sum_{i=1}^{n_s}\mspace{2mu}\gamma(y_i) + \sum_{j=1}^{n_t}\mspace{2mu}\eta(x_j)$$ {#eq:adversarial}
 
 $$\mathcal{L}_{total} = \lambda_d\sum_{m=1}^{N_m}\mspace{2mu}\left(L_{adv}+L_{cov}\right) + \lambda_e\sum_{m=1}^{N_m}\mspace{2mu}L_{ent}$$ {#eq:total}
+
+$$xy$$
+
+$$x\mspace{1mu}y$$
+
+$$x\mspace{2mu}y$$
 """, encoding="utf-8")
     target = tmp_path / "spacing.docx"
     result = subprocess.run(
@@ -384,10 +406,14 @@ $$\mathcal{L}_{total} = \lambda_d\sum_{m=1}^{N_m}\mspace{2mu}\left(L_{adv}+L_{co
         root = etree.fromstring(document)
         ns = {"m": "http://schemas.openxmlformats.org/officeDocument/2006/math",
               "o": "urn:schemas-microsoft-com:office:office"}
-        assert root.xpath("count(.//o:OLEObject)", namespaces=ns) == 3
+        assert root.xpath("count(.//o:OLEObject)", namespaces=ns) == 6
         assert not root.xpath(".//m:oMath", namespaces=ns)
         assert b"MTLATEX:" not in document
-        for index in range(1, 4):
+        # A dropped or fixed-width space may render successfully but change the equation.
+        shapes = root.xpath("//*[local-name()='shape']/@style")
+        plain, small, thin = [float(re.search(r"width:([\d.]+)pt", style)[1]) for style in shapes[-3:]]
+        assert plain < small < thin
+        for index in range(1, 7):
             wmf = archive.read(f"word/media/mathtype_formula_{index}.wmf")
             assert wmf.startswith(bytes.fromhex("d7cdc69a"))
             with olefile.OleFileIO(io.BytesIO(archive.read(f"word/embeddings/mathtype_formula_{index}.bin"))) as ole:
@@ -395,7 +421,9 @@ $$\mathcal{L}_{total} = \lambda_d\sum_{m=1}^{N_m}\mspace{2mu}\left(L_{adv}+L_{co
                 # Preview compatibility must preserve the recoverable equation source.
                 if index == 1:
                     assert b"\\right.\\ " in native
-                else:
+                elif index == 5:
+                    assert b"\\mspace{1mu}" in native
+                elif index != 4:
                     assert b"\\mspace{2mu}" in native
 
 
@@ -435,36 +463,54 @@ def test_native_docx_preserves_angle_bracket_notation(
     assert actual.text == expected
 
 
-def test_native_docx_rejects_unrendered_reference_syntax_without_replacing_existing_output(
+def test_native_docx_preserves_unrendered_syntax_with_review_comments(
     tmp_path: Path, rust_postprocessor: Path,
 ) -> None:
-    """Reject broken visible references in body and footer while retaining an existing result."""
+    """Retain suspect text and anchor each review comment in the body, including footer warnings."""
     from docx import Document
+    from docx.oxml.ns import qn
+    from lxml import etree
+    from zipfile import ZipFile
 
     metadata = tmp_path / "metadata.json"
     metadata.write_text(json.dumps({"pmt_settings": {"values": {}, "provided": [], "pandoc_metadata": {}, "reply": None},
                                    "pandoc_metadata": {}, "has_yaml_header": False}), encoding="utf-8")
     output = tmp_path / "previous.docx"
-    original = b"previous successful output"
+    source = tmp_path / "broken.docx"
+
+    def postprocess() -> str:
+        """Postprocess the source DOCX and return the warnings a user sees."""
+        result = subprocess.run([str(rust_postprocessor), str(source), str(output), str(metadata)],
+                                capture_output=True, text=True, encoding="utf-8", timeout=30)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return result.stderr
+
     for text in [
         "Equation (Equation 6)", "Table 3 Table 3", "[@citation]", "::: {.note}", "Figure 2.1 Figure 2.1",
         "<div>", "</span>", '<img src="figure.png">', "<BR/>", "<!-- unrendered comment -->",
         "式中，<k>为网络的平均度 <span>残留标签</span>",
     ]:
         document = Document()
-        if text.startswith("Figure"):
+        footer = text.startswith("Figure")
+        if footer:
             document.add_paragraph("A valid body")
             document.sections[0].footer.paragraphs[0].text = text
         else:
             document.add_paragraph(text)
-        source = tmp_path / "broken.docx"
         document.save(source)
-        output.write_bytes(original)
-        result = subprocess.run([str(rust_postprocessor), str(source), str(output), str(metadata)],
-                                capture_output=True, text=True, encoding="utf-8", timeout=30)
-        assert result.returncode != 0, text
-        assert "unrendered Pandoc syntax" in result.stderr
-        assert output.read_bytes() == original
+        assert "DOCX syntax check" in postprocess(), text
+        # Reprocessing an annotated document must not duplicate its warning.
+        shutil.copyfile(output, source)
+        postprocess()
+        reopened = Document(output)
+        anchor = reopened.paragraphs[0]
+        assert (reopened.sections[0].footer.paragraphs[0] if footer else anchor).text == text
+        with ZipFile(output) as archive:
+            comment, = etree.fromstring(archive.read("word/comments.xml"))
+        assert comment.get(qn("w:author")) == "Papper"
+        assert anchor._p.xpath(".//w:commentReference/@w:id") == [comment.get(qn("w:id"))]
+        message = "".join(comment.itertext())
+        assert text in message and ("Source: Footer" if footer else "Source: Body") in message
     # Formula TeX is an intermediate hidden marker, not final visible text; it
     # can legally contain strings that resemble broken prose references.
     document = Document()
@@ -473,7 +519,15 @@ def test_native_docx_rejects_unrendered_reference_syntax_without_replacing_exist
     hidden.font.hidden = True
     source = tmp_path / "marker.docx"
     document.save(source)
-    result = subprocess.run([str(rust_postprocessor), str(source), str(output), str(metadata)],
-                            capture_output=True, text=True, encoding="utf-8", timeout=30)
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert "DOCX syntax check" not in postprocess()
+    with ZipFile(output) as archive:
+        assert "word/comments.xml" not in archive.namelist()
     assert Document(output).paragraphs[0].text.startswith("A valid formula follows")
+
+    # A genuinely invalid package must still leave the previous successful build intact.
+    previous = output.read_bytes()
+    source.write_bytes(b"incomplete DOCX")
+    failed = subprocess.run([str(rust_postprocessor), str(source), str(output), str(metadata)],
+                            capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert failed.returncode != 0
+    assert output.read_bytes() == previous

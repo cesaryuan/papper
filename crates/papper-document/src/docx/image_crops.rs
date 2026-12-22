@@ -29,6 +29,8 @@ struct CropRecord {
     scale: Option<[f64; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     original: Option<[String; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after: Option<String>,
 }
 
 /// Prepare an isolated DOCX only when pictures need cropping or attribute recovery.
@@ -208,6 +210,7 @@ impl CropImporter {
                         title: props.attribute("title").unwrap_or("").into(),
                         scale: None,
                         original: None,
+                        after: None,
                     };
                     let value = format!("{MARKER}{}", serde_json::to_string(&record)?);
                     edits.push(attribute_edit(props, &source, "title", &value));
@@ -475,6 +478,11 @@ fn panel_size(drawing: &Element, dimensions: &[String; 2]) -> Option<[i64; 2]> {
 
 /// Restore crop rectangles, image titles and visible aspect ratios on each individual drawing.
 fn finalize_tree(element: &mut Element) -> Result<bool> {
+    finalize_images(element, &mut None)
+}
+
+/// Pass a figure's local spacing back to its containing paragraph, including in cells.
+fn finalize_images(element: &mut Element, paragraph_gap: &mut Option<String>) -> Result<bool> {
     let mut changed = false;
     if element.name == "w:drawing" {
         let mut record = None;
@@ -489,6 +497,9 @@ fn finalize_tree(element: &mut Element) -> Result<bool> {
         if let Some(raw) = record {
             let record: CropRecord =
                 serde_json::from_str(&raw).context("Invalid image crop metadata")?;
+            if record.after.is_some() {
+                *paragraph_gap = record.after;
+            }
             let [left, top, right, bottom] = record.crop;
             let size = record
                 .original
@@ -547,8 +558,22 @@ fn finalize_tree(element: &mut Element) -> Result<bool> {
             changed = true;
         }
     }
+    let mut local_gap = None;
+    let gap = if element.name == "w:p" {
+        &mut local_gap
+    } else {
+        paragraph_gap
+    };
     for child in element.elements_mut() {
-        changed |= finalize_tree(child)?;
+        changed |= finalize_images(child, gap)?;
+    }
+    if let Some(after) = local_gap {
+        let mut style = serde_json::Map::new();
+        style.insert(
+            "paragraphSpacing".into(),
+            serde_json::json!({"after": after}),
+        );
+        super::formatting::apply_paragraph_properties(element.word("w:pPr"), &style, "figure")?;
     }
     Ok(changed)
 }

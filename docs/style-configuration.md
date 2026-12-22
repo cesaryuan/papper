@@ -171,7 +171,9 @@ Choose `mathtypeConversionMethod` according to your environment:
 | `auto` | On Windows with MathType available, try `mathtype` and then fall back to `rust`; elsewhere, use `rust`. |
 | `both` | Diagnose conversion differences on Windows with MathType installed; the document uses the `mathtype` result. |
 
-With `rust`, the selected preview renderer receives the original LaTeX.
+With `rust`, previews use the original LaTeX. Typst renders `\mspace{1mu}`
+and `\mspace{2mu}` as equivalent horizontal spaces while the editable
+equation retains the original commands.
 If it rejects a formula, DOCX generation stops and identifies the formula
 and renderer error. Edit the source to use supported syntax. For example,
 replace `\norm{x}` with `\left\|x\right\|` for Typst. The same rule applies
@@ -813,6 +815,15 @@ With `includeSubfigures="true"`, a figure list also includes panel captions
 from the selected source. Groups and individual panels may supply `caption-en`
 independently; an English-caption list omits targets without an English caption.
 Main figure and table captions use `Image Caption` and `Table Caption`.
+The bundled reference uses single line spacing and the following paragraph gaps.
+
+| Word style | Before | After |
+| --- | ---: | ---: |
+| `Image Caption` | 0 pt | 6 pt |
+| `Table Caption` | 6 pt | 2 pt |
+| `Table Text` | 2.5 pt | 2.5 pt |
+
+Custom reference documents and `docxStyle` overrides can change these values.
 English captions use `Image Caption EN` and `Table Caption EN`, inheriting their
 corresponding main style when absent from the reference document. Define these
 EN styles in a reference DOCX to configure their appearance independently;

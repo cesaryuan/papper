@@ -501,8 +501,9 @@ When a more complex layout would contain literal TeX, Papper retries the
 previous `align` grid and accepts it only if the entire result is native.
 The Rust side of `both` retains the compatible parser and the `align` rewrite.
 
-The Rust preview path sends the original binding LaTeX to the configured
-SVG renderer. Its cache key includes that input independently of the normalized
+The Rust preview path uses the original binding LaTeX. For MiTeX, it converts
+the editable encoder's `\mspace{1mu}` and `\mspace{2mu}` to equivalent
+`\hspace` lengths at 18 mu per em. The cache key includes the original input independently of the normalized
 OLE payload. A renderer error stops publication with the formula index, source
 and backend error. The OLE translator's own failure path can still retain an
 existing native Word equation. For `rust-sdk` the helper receives the same

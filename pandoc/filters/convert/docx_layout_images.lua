@@ -1,11 +1,11 @@
--- Pair an embedded Visio package with the particular preview that owns it.
+-- Recover per-picture spacing and pair each Visio package with its own preview.
 -- Example: a Visio.Drawing.15 object becomes ![](media/a.emf){visio="media/a.vsdx"}.
 -- A normal picture can reuse that EMF, so matching by filename alone is unsafe.
 local xml = dofile(pandoc.path.join {pandoc.path.directory(PANDOC_SCRIPT_FILE), 'docx_layout_xml.lua'})
-local visio = {}
+local images = {}
 
 --- Attach a marker only to a local VSDX with a visible inline preview.
-function visio.mark(body, entries, rels, resolve, marker)
+function images.mark_visio(body, entries, rels, resolve, marker)
   if not entries['word/document.xml']:find('Visio.Drawing.15', 1, true) then return 0 end
   local count = 0
   xml.walk(body, function(paragraph)
@@ -41,15 +41,20 @@ function visio.mark(body, entries, rels, resolve, marker)
   return count
 end
 
---- Keep VSDX bytes in the media bag for the same staged, collision-safe export as pictures.
-function visio.restore(doc, records, entries)
+--- Restore picture attributes and stage VSDX bytes for collision-safe export.
+function images.restore(doc, records, entries)
   return doc:walk({Inlines=function(inlines)
     local changed = false
     for index = #inlines, 1, -1 do
       local tag, image = inlines[index], inlines[index + 1]
-      if tag.t == 'Span' and tag.classes:includes('papper-visio-source') and records[tag.identifier] then
+      if tag.t == 'Span' and tag.classes:includes('papper-picture-source') and records[tag.identifier] then
         local info = records[tag.identifier]
-        if image and image.t == 'Image' then
+        if not image or image.t ~= 'Image' then
+          io.stderr:write('[convert] Missing inline picture for ', info.visio or 'caption spacing', '\n')
+        elseif info.imageGap then
+          image.attributes['paragraphSpacing.after'] = info.imageGap
+          inlines[index + 1] = image
+        else
           local stem = pandoc.path.split_extension(pandoc.path.filename(image.src))
           local path, bytes = 'media/' .. stem .. '.vsdx', entries[info.visio]
           local _, other = pandoc.mediabag.lookup(path)
@@ -60,8 +65,6 @@ function visio.restore(doc, records, entries)
             image.attributes.width, image.attributes.height = info.width, info.height
           end
           inlines[index + 1] = image
-        else
-          io.stderr:write('[convert] Missing inline preview for ', info.visio, '\n')
         end
         inlines:remove(index)
         changed = true
@@ -71,4 +74,4 @@ function visio.restore(doc, records, entries)
   end})
 end
 
-return visio
+return images

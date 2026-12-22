@@ -297,9 +297,17 @@ borderless tables. Inspect the `sectionBreak` grid settings and the
 `docxBalanceCharacterWidths` option if a title wraps differently. Complex
 tables and floating objects may still need manual layout.
 
+When consecutive title sections have a blank ordinary footer, Convert can
+defer an inherited even-page counter to the following section that restarts
+numbering at 1. The counter must match that section's ordinary footer in
+content and alignment. Independent or labelled cover footers stay in place.
+
 Convert records line spacing from recognized body and bibliography styles.
 Repeated captioned tables can also supply spacing for figures, captions, and
-table text. Rebuild and update fields in Word before comparing pagination.
+table text. A majority must explicitly specify both gaps as zero before
+Convert writes a compact style. In a bilingual single-picture layout, a blank
+line in the picture cell can supply `paragraphSpacing.after` for just that
+occurrence. Rebuild and update fields in Word before comparing pagination.
 A unique custom heading per section can supply a dynamic `STYLEREF` header.
 Ambiguous custom references keep readable text. When a section inherits the
 previous title as a fixed even-page header, check `headerEven` after pagination.

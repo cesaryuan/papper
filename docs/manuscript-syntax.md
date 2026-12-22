@@ -1190,6 +1190,8 @@ The inner product is $\braket{x}{y}$ and the matrix element is $\mel{x}{H}{y}$.
 - Use `\begin{gathered}a=b\\x+y=z\end{gathered}` to center each row.
   Use a single column without `&`, position options or row tags. For a small
   gap, `x\mspace{2mu}y` uses MathType's thin space (about 0.1 em).
+  Both `\mspace{1mu}` and `\mspace{2mu}` work with Typst previews and keep
+  the original command in the editable equation.
 - Wrap Chinese labels and full-width punctuation in `\text{...}`, as in
   `\text{概率（}x\text{）}`. The selected East Asian font must contain the glyphs.
 - `\vb{v}`, `\va{v}` and `\vu{v}` produce a bold vector, an arrow over a
@@ -1311,6 +1313,12 @@ In DOCX, a standalone captionless image uses the `Figure` paragraph style.
 Use a caption and `fig:` label when you need an ordinary numbered figure.
 For LaTeX, the figure layout may choose its own width; see the two-column
 figure guidance above.
+
+For a standalone captioned image in DOCX, `paragraphSpacing.after` sets the
+space between the picture and its first caption. For example, use
+`![Overview](media/overview.png){#fig:overview paragraphSpacing.after="12pt"}`.
+It leaves the spacing between caption languages and the following paragraph
+unchanged. This option excludes inline images and embedded Visio drawings.
 
 ### Editable Visio Drawings in DOCX
 
@@ -2003,10 +2011,20 @@ layout cells, and mixed formatting within a line may require manual adjustment.
 For documents with a character grid, Word's character width compatibility
 setting becomes `papperSettings.docxBalanceCharacterWidths` when present.
 
+If two or more title sheets have a blank ordinary footer and a linked even-page
+counter that matches the first numbered section's footer, Convert starts that
+counter at the section restarting on page 1. This prevents an isolated page
+number on the inner cover. Check `footerEven` on the first `sectionBreak` if
+you intend to number the covers.
+
 Convert also records line spacing from frequently used body and bibliography
 styles in `papperSettings.docxStyle`. For example, `Body Text: {lineSpacing: 1.25}`
 preserves one-and-a-quarter spacing. Repeated captioned Word tables can supply
-single spacing for figures and zero paragraph gaps for captions and table text.
+single spacing for figures. Convert imports zero gaps for a caption or table
+text style only when most sampled paragraphs explicitly set both gaps to zero,
+directly or through their styles. Unspecified gaps retain the build defaults.
+In a single-column bilingual figure table, a blank paragraph immediately below
+the picture can become a local `paragraphSpacing.after` on that picture.
 These settings affect the converted manuscript. Reflow, rebuilt references,
 and regenerated equations can still change pagination.
 

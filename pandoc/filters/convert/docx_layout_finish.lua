@@ -20,6 +20,34 @@ local function story_content(stories, id)
   return text
 end
 
+--- A linked even PAGE footer can print "- 2 -" on an otherwise unnumbered
+--- inner cover. Move only a matching plain counter to the numbering restart.
+local function separate_cover_footers(manifest, stories)
+  local first = manifest.sections[1]
+  local counter = first.stories.footerEven
+  if not counter or story_content(stories, manifest.globals.footer) ~= '' then return end
+  local index = 1
+  while manifest.sections[index] and manifest.sections[index].titleSheet do
+    local sheet = manifest.sections[index]
+    -- Do not override independent footers or intentionally numbered title sheets.
+    if sheet.pageStart or sheet.stories.footerFirst
+      or (index > 1 and (sheet.stories.footerEven or sheet.stories.footerDefault)) then return end
+    index = index + 1
+  end
+  local front = manifest.sections[index]
+  if index < 3 or not front or front.pageStart ~= '1' or front.stories.footerEven ~= nil then return end
+  local normal = front.stories.footerDefault
+  local text = story_content(stories, counter)
+  if not normal or text ~= story_content(stories, normal) then return end
+  if manifest.stories[tonumber(counter)].alignment ~= manifest.stories[tonumber(normal)].alignment then return end
+  -- Ignore field emphasis and the writer's escape before a leading dash.
+  local plain = text:gsub('%*', ''):gsub('^\\%-', '-')
+  if plain ~= '[]{t="pageNum"}' and not plain:match('^%-%s*%[%]{t="pageNum"}%s*%-$') then return end
+  first.stories.footerEven = false
+  front.stories.footerEven = counter
+  io.stderr:write('[convert] Moved inherited even-page counter from title sheets to section ', index, '\n')
+end
+
 --- Render one section's supported options in a stable, readable order.
 local function section_fragment(section, index, manifest, stories)
   local options = {'t="sectionBreak"', 'kind=' .. fields.quote(index == 1 and 'continuous' or section.kind)}
@@ -68,6 +96,7 @@ function Pandoc(document)
     else body:insert(block) end
   end
   assert(not active, 'Unclosed imported page story')
+  separate_cover_footers(manifest, stories)
   document.blocks = body
   local has_empty = false
   if manifest.initial or next(manifest.records) then

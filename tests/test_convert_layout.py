@@ -376,6 +376,98 @@ def test_convert_title_sheet_and_prose_spacing(tmp_path: Path, rust_executable: 
     assert rebuilt.styles["Bibliography"].paragraph_format.line_spacing == 1.2
 
 
+@pytest.mark.parametrize("explicit_zero", [False, True])
+def test_convert_figure_and_table_gaps(
+    tmp_path: Path, rust_executable: Path, snapshot_update: bool, explicit_zero: bool,
+) -> None:
+    """Only explicit zero spacing compacts tables. A blank line belongs to one image occurrence."""
+    document = Document()
+    defaults = document.styles.element.find(
+        f"{qn('w:docDefaults')}/{qn('w:pPrDefault')}/{qn('w:pPr')}/{qn('w:spacing')}"
+    )
+    defaults.getparent().remove(defaults)
+    if explicit_zero:
+        normal = document.styles["Normal"].paragraph_format
+        normal.space_before = normal.space_after = Pt(0)
+    for number in (1, 2):
+        table = document.add_table(rows=3, cols=1)
+        cell = table.cell(0, 0)
+        cell.paragraphs[0].add_run().add_picture(
+            str(ROOT / "tests/snapshot_cases/image_crops/colors.png"), width=Pt(90),
+        )
+        if number == 1:
+            cell.add_paragraph().paragraph_format.line_spacing = Pt(12)
+        table.cell(1, 0).text = f"图 {number} 对照"
+        table.cell(2, 0).text = f"Fig. {number} Comparison"
+        document.add_paragraph(f"表 {number} 结果")
+        document.add_table(rows=1, cols=1).cell(0, 0).text = "Results"
+    markdown = convert_heading_fixture(document, tmp_path, rust_executable)
+    output = tmp_path / "converted"
+    run_papper(rust_executable, output, "build", "docx", "headings.md", "--no-mathtype", "-o", "rebuilt.docx")
+    rebuilt = Document(output / "rebuilt.docx")
+    reference = Document(ROOT / "pandoc/manuscript-template/reference-doc.docx")
+    for name in ("Image Caption", "Table Caption", "Table Text"):
+        fmt = rebuilt.styles[name].paragraph_format
+        original = reference.styles[name].paragraph_format
+        expected = (0, 0) if explicit_zero else (original.space_before or 0, original.space_after or 0)
+        assert (fmt.space_before or 0, fmt.space_after or 0) == expected
+    first, second = [p for p in rebuilt.paragraphs if p._p.xpath(".//w:drawing")]
+    assert first.paragraph_format.space_after == Pt(12)
+    assert second.paragraph_format.space_after is None
+    if not explicit_zero:
+        images = "\n".join(line for line in markdown.splitlines() if "](media/" in line)
+        assert_snapshot(
+            images + "\n", ROOT / "tests/snapshot_cases_convert/page_layout/snapshots-content/figure_spacing.md",
+            update=snapshot_update,
+        )
+
+
+@pytest.mark.parametrize("label", ["", "Archive "])
+def test_convert_inherited_even_footer_on_title_sheets(
+    tmp_path: Path, rust_executable: Path, label: str,
+) -> None:
+    """Keep page counters off the covers without losing later even pages or custom footer text."""
+    document = Document()
+    document.settings.odd_and_even_pages_header_footer = True
+    first = document.sections[0]
+    first.footer.paragraphs[0].text = ""
+    even = first.even_page_footer.paragraphs[0]
+    even.add_run(label + "- ")
+    add_field(even, r" PAGE \* MERGEFORMAT ", "118")
+    even.add_run(" -")
+    for i in range(2):
+        if i:
+            document.add_section(WD_SECTION_START.NEW_PAGE)
+        for _ in range(3):
+            document.add_paragraph()
+        title = document.add_paragraph()
+        title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        title.add_run(f"Cover {i + 1}").font.size = Pt(24)
+    front = document.add_section(WD_SECTION_START.NEW_PAGE)
+    numbering = OxmlElement("w:pgNumType")
+    numbering.set(qn("w:start"), "1")
+    numbering.set(qn("w:fmt"), "upperRoman")
+    front._sectPr.append(numbering)
+    front.footer.is_linked_to_previous = False
+    footer = front.footer.paragraphs[0]
+    footer.add_run("- ")
+    add_field(footer, " PAGE ", "I")
+    footer.add_run(" -")
+    document.add_heading("Abstract", 1)
+    convert_heading_fixture(document, tmp_path, rust_executable)
+    output = tmp_path / "converted"
+    run_papper(rust_executable, output, "build", "docx", "headings.md", "--no-mathtype", "-o", "rebuilt.docx")
+    rebuilt = Document(output / "rebuilt.docx")
+    cover, inner, abstract = rebuilt.sections
+    for section in (cover, inner):
+        paragraph = section.even_page_footer.paragraphs[0]
+        assert paragraph.text == (label + "- 1 -" if label else "")
+        assert bool(list(paragraph._p.iter(qn("w:instrText")))) == bool(label)
+    for footer, prefix in [(abstract.footer, ""), (abstract.even_page_footer, label)]:
+        assert footer.paragraphs[0].text == prefix + "- 1 -"
+        assert [f.text.strip() for f in footer._element.iter(qn("w:instrText"))] == ["PAGE"]
+
+
 def test_convert_visio_with_shared_preview(
     tmp_path: Path, rust_executable: Path, snapshot_update: bool,
 ) -> None:

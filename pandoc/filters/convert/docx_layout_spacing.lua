@@ -32,16 +32,41 @@ local function resolve(props, style, styles)
   return result
 end
 
---- Reject automatic or line-relative paragraph gaps that cannot be copied as zero points.
+--- Omitted spacing is not evidence that the writer explicitly requested a compact layout.
 local function compact(values)
-  for _, key in ipairs({'before','after','beforeLines','afterLines','beforeAutospacing','afterAutospacing'}) do
+  if values.before ~= '0' or values.after ~= '0' then return false end
+  for _, key in ipairs({'beforeLines','afterLines','beforeAutospacing','afterAutospacing'}) do
     if values[key] and values[key] ~= '0' and values[key] ~= 'false' then return false end
   end
   return true
 end
 
+--- Recognize one blank paragraph under a picture in a single-column layout.
+--- A field, break, or other run can look empty while carrying real content.
+local function picture_spacer(tbl, picture)
+  local row = xml.child(tbl, 'tr')
+  local cell = xml.child(row, 'tc')
+  if not cell or xml.child(cell, 'p') ~= picture then return end
+  for _, child in ipairs(row.children) do
+    if xml.is(child, 'tc') and child ~= cell then return end
+  end
+  local blank
+  for _, child in ipairs(cell.children) do
+    if xml.is(child, 'tbl') then return end
+    if xml.is(child, 'p') and child ~= picture then
+      if blank then return end
+      blank = child
+    end
+  end
+  if not blank then return end
+  for _, child in ipairs(blank.children) do
+    if type(child) == 'table' and not xml.is(child, 'pPr') then return end
+  end
+  if not xml.enabled(xml.child(xml.child(blank, 'pPr'), 'pageBreakBefore')) then return blank end
+end
+
 --- Sample only numbered layout tables and the data tables following numbered captions.
-local function table_spacing(body, styles, result)
+local function table_spacing(body, styles, result, mark_gap)
   local samples, matches = {}, {}
   --- Require a majority across repeated examples before overriding a build style.
   local function sample(key, p)
@@ -92,6 +117,10 @@ local function table_spacing(body, styles, result)
           figures = figures + 1
           for _, p in ipairs(images) do sample('Figure', p) end
           for _, p in ipairs(titles) do sample('Image Caption', p) end
+          if #images == 1 and #titles == 2 then
+            local blank = picture_spacer(node, images[1])
+            if blank then mark_gap(images[1], blank) end
+          end
         end
       end
       captions = {}
@@ -107,7 +136,7 @@ local function table_spacing(body, styles, result)
 end
 
 --- Use named styles actually assigned to prose, ignoring direct line overrides on individual paragraphs.
-function spacing.import(meta, body, styles)
+function spacing.import(meta, body, styles, mark_gap)
   local counts, best = {}, {}
   for _, p in ipairs(body.children) do
     if xml.is(p, 'p') then
@@ -129,7 +158,7 @@ function spacing.import(meta, body, styles)
         or ('%.2fpt'):format(line / 20)}
     end
   end
-  table_spacing(body, styles, result)
+  table_spacing(body, styles, result, mark_gap)
   if next(result) then meta.papperSettings.docxStyle = pandoc.MetaMap(result) end
 end
 

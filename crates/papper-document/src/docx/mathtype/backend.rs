@@ -9,14 +9,33 @@ use papper_core::resources::ResourcePaths;
 use papper_platform::native::{
     self, ConversionProfile, FormulaStyle, MathFontSelection, SvgBackend, WmfRenderOptions,
 };
+use regex::{Captures, Regex};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 const MATHTYPE_FAILURE: &str = "由于 Exception.ToString() 失败，因此无法打印异常字符串";
+
+/// MiTeX lacks the two math spaces supported by the editable encoder. Convert
+/// only those preview lengths (18 mu per em), skipping escaped backslashes.
+fn typst_preview_source(latex: &str) -> Cow<'_, str> {
+    if !latex.contains(r"\mspace") {
+        return Cow::Borrowed(latex);
+    }
+    static SPACE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\\\\|\\mspace\s*\{\s*([12])mu\s*\}").expect("valid math space pattern")
+    });
+    SPACE.replace_all(latex, |matched: &Captures<'_>| match matched.get(1) {
+        Some(n) if n.as_str() == "1" => r"\hspace{0.05555556em}",
+        Some(_) => r"\hspace{0.11111111em}",
+        None => r"\\",
+    })
+}
 
 /// Stop DOCX publication when the selected renderer rejects the author's input.
 #[derive(Debug)]
@@ -369,8 +388,12 @@ impl Generator {
                 equation.ole = parts.ole;
                 equation
             } else {
+                let source = match self.options.backend {
+                    ConfigSvgBackend::Typst => typst_preview_source(&binding.latex),
+                    ConfigSvgBackend::Ratex => Cow::Borrowed(binding.latex.as_str()),
+                };
                 let preview = native::render_wmf(
-                    &binding.latex,
+                    &source,
                     WmfRenderOptions {
                         svg_backend: match self.options.backend {
                             ConfigSvgBackend::Typst => SvgBackend::Typst,

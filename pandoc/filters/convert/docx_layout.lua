@@ -13,7 +13,7 @@ local heading_refs = dofile(pandoc.path.join {directory, 'heading_refs.lua'})
 local borders = dofile(pandoc.path.join {directory, 'docx_layout_borders.lua'})
 local outline = dofile(pandoc.path.join {directory, 'docx_layout_outline.lua'})
 local toc = dofile(pandoc.path.join {directory, 'docx_layout_toc.lua'})
-local visio = dofile(pandoc.path.join {directory, 'docx_layout_visio.lua'})
+local images = dofile(pandoc.path.join {directory, 'docx_layout_images.lua'})
 local cover = dofile(pandoc.path.join {directory, 'docx_layout_cover.lua'})
 local spacing = dofile(pandoc.path.join {directory, 'docx_layout_spacing.lua'})
 local R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -376,8 +376,8 @@ local function recover_markers(document, prefix, records)
           pandoc.Attr('', {'papper-word-seq'}, {kind=record.sequence})))
       elseif record and record.cover then
         result:insert(pandoc.Span({}, pandoc.Attr(token, {'papper-cover-format'})))
-      elseif record and record.visio then
-        result:insert(pandoc.Span({}, pandoc.Attr(token, {'papper-visio-source'})))
+      elseif record and (record.visio or record.imageGap) then
+        result:insert(pandoc.Span({}, pandoc.Attr(token, {'papper-picture-source'})))
       elseif record and record.inline then
         result:insert(pandoc.RawInline('markdown', record.inline))
       elseif record and record.link then
@@ -432,11 +432,15 @@ function Pandoc(document)
     sections[1].figureWidth = nil
   end
   local styles = styles_from(entries['word/styles.xml'])
-  local visio_count = visio.mark(body, entries, rels, resolve, marker)
+  local image_count = images.mark_visio(body, entries, rels, resolve, marker)
   local section_styles = collect_section_style_texts(body, sections, styles, heading_level, document)
   import_page_settings(document.meta, sections)
   import_heading_alignments(document.meta, body, styles)
-  spacing.import(document.meta, body, styles)
+  -- Bind blank lines to individual occurrences, even if two figures reuse one file.
+  spacing.import(document.meta, body, styles, function(picture, blank)
+    insert_marker(picture, marker({imageGap=cover.blank_spacing(blank, styles, property)}))
+    image_count = image_count + 1
+  end)
   local covers = cover.mark(body, sections, styles, property, heading_level, insert_marker, marker)
   local numbered = outline.import(document.meta, body, entries['word/numbering.xml'], function(paragraph, name)
     return property(paragraph, name, styles)
@@ -688,7 +692,7 @@ function Pandoc(document)
   local first = sections[1]
   manifest.initial = had_story or #sections > 1 or first.pageStart ~= nil or first.pageFormat ~= nil
     or first.differentFirstPage == 'true' or first.gridType == 'linesAndChars' or first.gridType == 'snapToChars'
-  local has_layout = manifest.initial or serial > #references + border_count + refs_count + sequence_count + visio_count
+  local has_layout = manifest.initial or serial > #references + border_count + refs_count + sequence_count + image_count
   -- Directory-only imports must not override the manuscript's default page stories.
   local before_toc = serial
   rewritten = toc.mark(rewritten, function(record) return marker_paragraph(body, marker(record)) end)
@@ -724,7 +728,7 @@ function Pandoc(document)
   -- into the AST after the reader has extracted its normal metadata instead.
   if initial_token then parsed.blocks:insert(1, pandoc.Para {pandoc.Str(initial_token)}) end
   parsed = recover_markers(parsed, prefix, records)
-  if visio_count > 0 then parsed = visio.restore(parsed, records, entries) end
+  if image_count > 0 then parsed = images.restore(parsed, records, entries) end
   if covers then parsed = cover.restore(parsed, records) end
   if has_toc then parsed.blocks = toc.restore(parsed.blocks, records) end
   if has_layout then parsed.meta['papper-convert-layout'] = pandoc.MetaString(pandoc.json.encode(manifest)) end

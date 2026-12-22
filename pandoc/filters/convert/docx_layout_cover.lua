@@ -77,6 +77,12 @@ local function paragraph(p, styles, property, pitch, in_cell)
   return attrs, height, before, after
 end
 
+--- Reuse the title sheet estimate for a blank line inside a picture cell.
+function cover.blank_spacing(p, styles, property)
+  local _, height, before, after = paragraph(p, styles, property)
+  return pt(before + height + after)
+end
+
 --- Restrict layout recovery to borderless text grids without merged or nested cells.
 local function layout_table(tbl, styles)
   local props = xml.child(tbl, 'tblPr')
@@ -166,6 +172,7 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
       end
     end
     if large == 0 or blank < 3 or #items > 20 then break end
+    section.titleSheet = true
     for _, item in ipairs(items) do
       if item.p then
         insert_marker(item.p, marker({cover=item.attrs}))
