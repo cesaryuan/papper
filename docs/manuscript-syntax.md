@@ -1822,6 +1822,24 @@ Rebuilding DOCX creates a new directory field. Update it in Word after
 pagination. HTML and LaTeX show the saved entries. Manually typed directories,
 caption lists and directories based on custom style selections stay as text.
 
+For the levels covered by the directory, Convert compares the source's named
+`TOC 1` through `TOC 9` paragraph styles with the reference used for rebuilding.
+It writes only differing Chinese and Western fonts, font sizes, bold settings,
+line spacing and paragraph gaps under `papperSettings.docxStyle`. For example,
+the following Markdown preserves a change to level 2 line spacing alone.
+
+```yaml
+papperSettings:
+  docxStyle:
+    TOC 2:
+      lineSpacing: 1.2
+```
+
+Formatting applied manually to a single entry is excluded. Minimum line heights,
+automatic paragraph gaps and gaps measured in lines cannot be expressed exactly
+in these settings. Use `--export-reference-doc PATH` to keep them in a Word
+reference. See [DOCX Text Styles](style-configuration.md#docx-text-styles) for defaults.
+
 To edit imported subfigure layouts with Papper Tools in VS Code, use
 `papper convert existing-paper.docx -o converted --svg`. A recognized group such
 as `fig:comparison` becomes a Markdown image pointing to `media/subfigure-comparison.svg`,

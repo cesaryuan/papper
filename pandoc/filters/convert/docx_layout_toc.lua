@@ -18,7 +18,7 @@ end
 
 --- Locate complete fields occupying whole paragraphs, with no adjacent prose to hide.
 function toc.find(children)
-  local stack = {}
+  local stack, max_depth = {}, 0
   for _, paragraph in ipairs(children) do
     if xml.is(paragraph, 'p') then
       local occupied, finished = false, nil
@@ -56,16 +56,20 @@ function toc.find(children)
       end
       scan(paragraph)
       local depth = finished and heading_depth(finished.code)
-      if depth then finished.start._tocDepth, paragraph._tocEnd = depth, true end
+      if depth then
+        finished.start._tocDepth, paragraph._tocEnd = depth, true
+        max_depth = math.max(max_depth, tonumber(depth))
+      end
       if xml.child(xml.child(paragraph, 'pPr'), 'sectPr') then stack = {} end
     elseif type(paragraph) == 'table' then
       stack = {}
       if xml.is(paragraph, 'sdt') then
         local content = xml.child(paragraph, 'sdtContent')
-        if content then toc.find(content.children) end
+        if content then max_depth = math.max(max_depth, toc.find(content.children)) end
       end
     end
   end
+  return max_depth
 end
 
 --- Place boundaries inside Word content controls so their heading stays outside the field.

@@ -13,6 +13,7 @@ local heading_refs = dofile(pandoc.path.join {directory, 'heading_refs.lua'})
 local borders = dofile(pandoc.path.join {directory, 'docx_layout_borders.lua'})
 local outline = dofile(pandoc.path.join {directory, 'docx_layout_outline.lua'})
 local toc = dofile(pandoc.path.join {directory, 'docx_layout_toc.lua'})
+local toc_styles = dofile(pandoc.path.join {directory, 'docx_layout_toc_styles.lua'})
 local images = dofile(pandoc.path.join {directory, 'docx_layout_images.lua'})
 local cover = dofile(pandoc.path.join {directory, 'docx_layout_cover.lua'})
 local spacing = dofile(pandoc.path.join {directory, 'docx_layout_spacing.lua'})
@@ -655,7 +656,10 @@ function Pandoc(document)
 
   local rewritten, section_index, border_count, refs_count, xml_changed = {}, 1, 0, 0, false
   -- Detect whole directories before per-paragraph field recovery unwraps simple fields.
-  toc.find(body.children)
+  local depth = toc.find(body.children)
+  if depth > 0 then
+    toc_styles.import(document.meta, depth, styles, entries, styles_from, spacing.resolve)
+  end
   for index, node in ipairs(body.children) do
     if type(node) == 'table' and not xml.is(node, 'sectPr') then
       if starts_zotero_bibliography(node) then

@@ -803,6 +803,25 @@ DOCX-specific. Style settings do not change LaTeX document-class typography.
 
 Common Chinese built-in names such as `标题 1`, `正文文本`, and `正文` are automatically mapped to the corresponding Word built-in style names like `Heading 1`, `Body Text`, and `Normal`. Custom styles still need to use their exact DOCX style names.
 
+Use `TOC 1` through `TOC 9` (also `目录 1` through `目录 9`) for the entries in
+a Word table of contents. The bundled reference uses 黑体 for level 1 and
+宋体 for levels 2 and 3. Setting the directory font leaves the corresponding
+headings in the body unchanged. This `style.yml` example changes level 2 only.
+
+```yaml
+docxStyle:
+  TOC 2:
+    fontFamily: {chinese: 楷体, western: Times New Roman}
+    fontSize: 12pt
+    bold: false
+    lineSpacing: 1.2
+    paragraphSpacing: {before: 3pt, after: 0pt}
+```
+
+Rebuild the DOCX and update the entire table in Word. A custom reference supplies
+its own defaults. Converted Markdown can override individual properties in
+`papperSettings.docxStyle`, which takes precedence over `style.yml`.
+
 Figure and table lists inserted with `listofFigures` and `listofTables` use the
 `Table of Figures` paragraph style (`图表目录` also works as a configuration
 name). Configure this style to change list entries; `TOC 1` and other numbered

@@ -758,13 +758,44 @@ fn convert_docx(args: crate::ConvertArgs) -> Result<()> {
         "--standalone".into(),
     ];
     let chinese_ratio = papper_document::docx::chinese_character_ratio(&source)?;
-    if chinese_ratio >= 0.6 {
+    let chinese = chinese_ratio >= 0.6;
+    if chinese {
         command.push("--metadata=lang:zh-CN".into());
         println!(
             "[convert] Chinese characters: {:.1}%; adding lang: zh-CN",
             chinese_ratio * 100.0
         );
     }
+    // Compare directory styles against the same language defaults as a fresh
+    // build. A requested reference already carries the source typography.
+    let staged_reference = temporary.path().join("reference.docx");
+    let reference_matches = if reference_export.is_some() {
+        papper_document::docx::export_reference_styles(
+            &source,
+            &reference_template,
+            &staged_reference,
+        )?
+    } else {
+        let defaults = load_effective_metadata_text(
+            "",
+            &output,
+            &MetadataOptions {
+                // The working directory may belong to a different manuscript.
+                style_paths: Vec::new(),
+                bundled_style_dir: resources.resource("defaults"),
+                allow_missing_header: true,
+                lang_override: chinese.then(|| "zh-CN".into()),
+                docx: true,
+                ..MetadataOptions::default()
+            },
+        )?;
+        let reference =
+            crate::docx_pipeline::prepare_reference(&resources, &defaults, None, temporary.path())?;
+        if reference != staged_reference {
+            std::fs::copy(reference, &staged_reference)?;
+        }
+        Vec::new()
+    };
     for filename in [
         "docx_layout.lua",
         "image_crops.lua",
@@ -824,6 +855,10 @@ fn convert_docx(args: crate::ConvertArgs) -> Result<()> {
     ]);
     let environment = BTreeMap::from([
         ("MATHTYPE_LATEX_MAP".into(), Some(display_path(&map))),
+        (
+            "PAPPER_CONVERT_TOC_REFERENCE".into(),
+            Some("reference.docx".into()),
+        ),
         (
             "PAPPER_CONVERT_PRESERVE_UNNUMBERED_HEADINGS".into(),
             Some("1".into()),
@@ -931,9 +966,8 @@ fn convert_docx(args: crate::ConvertArgs) -> Result<()> {
         } else {
             markdown.insert_str(0, &format!("---\npapperSettings:\n{setting}---\n\n"));
         }
-        let matches =
-            papper_document::docx::export_reference_styles(&source, &reference_template, export)?;
-        for (style, imported) in matches {
+        atomic_write(export, &std::fs::read(&staged_reference)?)?;
+        for (style, imported) in reference_matches {
             println!("[convert] Reference style {style} <- {imported}");
         }
         println!("[convert] Wrote {}", export.display());

@@ -288,6 +288,9 @@ impl<'a> SourceStyles<'a> {
             candidate == name
                 || aliases.contains(&candidate.as_str())
                 || localized_heading.as_deref() == Some(candidate.as_str())
+                || (name.starts_with("toc ")
+                    && papper_core::style_values::candidate_style_names_for(&candidate)
+                        .contains(&name))
         };
         let matched = candidates()
             .filter(|style| known(style))

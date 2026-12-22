@@ -205,6 +205,13 @@ to the cached result. Boundary paragraphs delimit that result during the
 DOCX reread, including inside Word content controls. Restoring the blocks as
 a Div keeps any separate heading and following section outside the fallback.
 
+The deepest recovered heading TOC bounds the style comparison. Convert stages
+the language-specific build reference (or the requested reference export)
+in its temporary directory. `convert/docx_layout_toc_styles.lua` resolves
+each font slot, size, bold and spacing component through the paragraph style
+chain and document defaults. This avoids freezing cached run formatting or
+duplicating settings that the selected reference already supplies.
+
 `shared/directive_fallbacks.lua` resolves manuscript Divs carrying `t` before
 cross-references and citations. DOCX gets a standalone empty directive span,
 so fallback headings and citations cannot affect numbering. Other writers

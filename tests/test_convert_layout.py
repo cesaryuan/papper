@@ -75,6 +75,69 @@ def run_papper(executable: Path, directory: Path, *arguments: str) -> subprocess
     return result
 
 
+@pytest.mark.parametrize("mode", ["chinese", "english", "export"])
+def test_convert_toc_style_differences(tmp_path: Path, rust_executable: Path, mode: str) -> None:
+    """Retain inherited directory typography without duplicating matching or exported values."""
+    document = Document(ROOT / "pandoc/manuscript-template/reference-doc.docx")
+    document._element.body.clear_content()
+    document.styles["Heading 1"].font.bold = False
+    # The same font can be inherited in Word and explicit in Papper's template.
+    second = document.styles["toc 2"]
+    second.base_style = document.styles["Normal"]
+    second.element.rPr.remove(second.element.rPr.rFonts)
+    base = document.styles.add_style("Directory base", WD_STYLE_TYPE.PARAGRAPH)
+    base.base_style = document.styles["Normal"]
+    base.font.name = "Arial"
+    base.element.rPr.rFonts.set(qn("w:eastAsia"), "楷体")
+    base.font.size = Pt(10.5)
+    base.font.bold = True
+    base.paragraph_format.space_before = Pt(3)
+    base.paragraph_format.line_spacing = Pt(18)
+    third = document.styles["toc 3"]
+    third.name = "目录 3"
+    third.base_style = base
+    third.element.remove(third.element.rPr)
+    third.paragraph_format.space_before = None
+    third.paragraph_format.space_after = Pt(1.5)
+    document.styles["toc 9"].paragraph_format.line_spacing = 1.25
+    first = document.add_paragraph(style="toc 1")
+    add_field(first, r' TOC \o "1-9" \h ', "第一章")
+    end = first.runs[-1]._r
+    document.add_paragraph("二级条目", style=second)
+    document.add_paragraph("三级条目", style=third)
+    document.add_paragraph("九级条目", style="toc 9")._p.append(end)
+    document.add_heading("第一章", 1)
+    document.add_heading("二级条目", 2)
+    document.add_heading("三级条目", 3)
+    document.add_heading("九级条目", 9)
+    text = "Prose for the directory test. " if mode == "english" else "用于测试目录样式的中文正文。"
+    document.add_paragraph(text * 5)
+    # Convert can be launched from a project unrelated to the destination.
+    (tmp_path / "style.yml").write_text("docxStyle:\n  TOC 2: {fontSize: 17pt}\n", encoding="utf-8")
+    options = ("--export-reference-doc", "out.docx") if mode == "export" else ()
+    markdown = convert_heading_fixture(document, tmp_path, rust_executable, *options)
+    settings = yaml.safe_load(markdown[4:].split("\n---\n", 1)[0])["papperSettings"]
+    entries = {k: v for k, v in settings.get("docxStyle", {}).items() if k.startswith("TOC ")}
+    if mode == "export":
+        assert not entries
+    else:
+        if mode == "english":
+            # The English reference inherits bold from Heading 1, the Chinese one clears it.
+            assert entries.pop("TOC 1") == {"bold": False}
+        assert set(entries) == {"TOC 3", "TOC 9"}
+        assert entries["TOC 9"] == {"lineSpacing": 1.25}
+    output = tmp_path / "converted"
+    run_papper(rust_executable, output, "build", "docx", "headings.md", "--no-mathtype", "-o", "rebuilt.docx")
+    result = Document(output / "rebuilt.docx")
+    third = result.styles["toc 3"]
+    assert third.font.name == "Arial" and third.element.rPr.rFonts.get(qn("w:eastAsia")) == "楷体"
+    assert third.font.size == Pt(10.5) and third.font.bold
+    assert third.paragraph_format.line_spacing == Pt(18)
+    assert third.paragraph_format.space_before == Pt(3)
+    assert third.paragraph_format.space_after == Pt(1.5)
+    assert result.styles["toc 9"].paragraph_format.line_spacing == 1.25
+
+
 def test_convert_toc_preserves_cached_entries_only_for_non_word_outputs(tmp_path: Path, rust_executable: Path) -> None:
     """Recover split TOC instructions across paragraphs without stopping at nested page references."""
     document = Document()

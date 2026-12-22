@@ -39,6 +39,13 @@ headings when you update the field in Word. HTML and LaTeX display the saved
 entries. A second, manually translated directory stays as written. Convert
 also leaves custom style lists and lists of captions as ordinary content.
 
+For a recovered heading directory, Convert compares the inherited `TOC 1`
+through `TOC 9` styles within its depth against the bundled reference and
+language defaults. With `--export-reference-doc` the comparison uses the
+exported reference instead. Chinese and Western fonts, size, bold, line
+spacing and paragraph gaps are compared separately. Only differences appear
+in `papperSettings.docxStyle`. Direct edits to cached entries are excluded.
+
 Convert preserves Roman page numbering for front matter with
 `pageFormat="upperRoman"` or `pageFormat="lowerRoman"` on the section break.
 When the body returns to Arabic numerals, Convert writes `pageFormat="decimal"`.

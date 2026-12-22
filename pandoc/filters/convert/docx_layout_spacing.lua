@@ -10,7 +10,7 @@ local names = {
 }
 
 --- Resolve each spacing component independently. A local after value can inherit line.
-local function resolve(props, style, styles)
+function spacing.resolve(props, style, styles)
   local result, seen = {}, {}
   --- Accumulate only properties not already set by a nearer style.
   local function read(p)
@@ -73,7 +73,7 @@ local function table_spacing(body, styles, result, mark_gap)
     local props = xml.child(p, 'pPr')
     local id = xml.child(props, 'pStyle')
     local style = id and styles[xml.attr(id, 'val')] or styles.default
-    local values = resolve(props, style, styles)
+    local values = spacing.resolve(props, style, styles)
     local match = compact(values)
     if key == 'Figure' then
       match = (values.lineRule or 'auto') == 'auto' and tonumber(values.line or '240') == 240
@@ -151,7 +151,7 @@ function spacing.import(meta, body, styles, mark_gap)
   end
   local result = meta.papperSettings.docxStyle or {}
   for key, id in pairs(best) do
-    local values = resolve(nil, styles[id], styles)
+    local values = spacing.resolve(nil, styles[id], styles)
     local line, rule = tonumber(values.line), values.lineRule or 'auto'
     if line and line > 0 and (rule == 'auto' or rule == 'exact') then
       result[key] = pandoc.MetaMap{lineSpacing=rule == 'auto' and ('%.6g'):format(line / 240)
