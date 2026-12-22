@@ -163,6 +163,20 @@ Thesis symbol tables become editable equation-term lists. The label can be
 
 ## Figures, tables, and captions
 
+Ordinary body tables retain their preferred total width and AutoFit mode.
+Convert also preserves individual column widths when the Word grid is complete.
+For example, `width="100%"` follows
+the text area after a margin change, while `width="12cm"` requests a physical
+width. With `autofit="content"`, Word may adjust the saved columns for new
+content. Remove `width` and keep `column_widths` to lock the saved columns.
+The same attributes appear on a separate `: {...}` line for a captionless table.
+Figures, equation layouts and title sheets keep their own layout rules.
+
+Cell text alignment comes from Word paragraph formatting and inherited
+styles. Convert uses Markdown column alignment markers and adds a local
+paragraph format block for exceptions such as a centered heading above a
+column of right-aligned values. See [Aligning text inside tables](manuscript-syntax.md#aligning-text-inside-tables).
+
 Import recognizes common manuscript layouts:
 
 - A numbered `Figure`, `Fig.`, or `图` caption immediately after a single bare image.

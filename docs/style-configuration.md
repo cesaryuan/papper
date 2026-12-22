@@ -403,8 +403,14 @@ tableAutofit: none
 | `fixed` | Preserve authored column widths and disable automatic resizing. |
 | `none` | Leave tables without an explicit autofit attribute at their own settings; this is the default. |
 
-A table caption's `autofit` attribute takes priority. This default does not
-change generated equation or subfigure layouts. Set `reply.tableAutofit` to
+A table caption's `autofit` attribute takes priority over the manuscript's
+`papperSettings.tableAutofit` and the project's `tableAutofit`.
+In DOCX, `width="12cm" autofit="content"` gives Word a preferred total of
+12 cm while allowing columns to adapt. Long unbreakable content can expand
+the table. Use `autofit="fixed"` for a fixed layout. Without `width`,
+`column_widths` fixes both the columns and their sum regardless of AutoFit.
+The global default does not change generated equation or subfigure layouts.
+Set `reply.tableAutofit` to
 choose a different default for reviewer replies. Table styles, cell margins,
 cell merging, and revision attributes are documented in
 [`manuscript-syntax.md`](manuscript-syntax.md#advanced-table-formatting).
@@ -495,6 +501,12 @@ those numbers disabled in Word when you want `false` to produce no line numbers.
 
 Configure DOCX page margins and custom headers and footers, including how to retain
 reference DOCX settings; margins also determine image sizing width.
+
+Set `docxPageWidth: 18cm` to change the paper width while keeping the height
+and orientation from the reference DOCX. Omit the setting or use `null` to
+keep the reference width. The width must exceed the combined left and right
+margins and cannot exceed 22 inches. With 3 cm margins on both sides of an
+18 cm page, a full-width table has 12 cm available.
 
 Set DOCX page margins under `docxPageMargins`. Image sizing uses the resulting
 writable page width. Omitted sides preserve the corresponding reference DOCX

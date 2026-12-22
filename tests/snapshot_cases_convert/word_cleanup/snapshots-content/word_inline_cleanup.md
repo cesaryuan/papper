@@ -6,6 +6,7 @@ papperSettings:
     left: 90.0pt
     right: 90.0pt
     top: 72.0pt
+  docxPageWidth: 612pt
   docxShowLineNumbers: false
 ---
 

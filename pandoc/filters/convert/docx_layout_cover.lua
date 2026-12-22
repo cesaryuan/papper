@@ -168,7 +168,7 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
         if not attrs then return changed end
         if previous and gap > 0 then previous.attrs['paragraphSpacing.after'] = pt(previous.after+gap) end
         previous, gap = nil, 0
-        items[#items+1] = {cells=cells, attrs=attrs}
+        items[#items+1] = {cells=cells, attrs=attrs, grid=node}
       end
     end
     if large == 0 or blank < 3 or #items > 20 then break end
@@ -176,6 +176,8 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
       if item.p then
         insert_marker(item.p, marker({cover=item.attrs}))
       else
+        -- Cover layouts already supply fixed widths and an attribute-only caption.
+        item.grid.coverLayout = true
         local first = true
         for _, p in ipairs(item.cells) do
           if xml.text(p):find('%S') then

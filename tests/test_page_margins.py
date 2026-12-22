@@ -19,7 +19,7 @@ def test_docx_page_margins_and_equation_tabs_follow_text_width(tmp_path: Path, m
     source = tmp_path / "paper.md"
     source.write_text("---\ntitle: Geometry\n---\n\n$$ x+y $$ {#eq:sum}\n\nwhere $x$ is a value.\n", encoding="utf-8")
     (tmp_path / "style.yml").write_text(
-        "docxPageMargins:\n  top: 2.54cm\n  bottom: 2.54cm\n  left: 3.17cm\n  right: 3.17cm\n",
+        "docxPageWidth: 18cm\ndocxPageMargins:\n  top: 2.54cm\n  bottom: 2.54cm\n  left: 3.17cm\n  right: 3.17cm\n",
         encoding="utf-8")
     reference = ROOT / "pandoc/manuscript-template/reference-doc.docx"
     original = reference.read_bytes()
@@ -34,6 +34,7 @@ def test_docx_page_margins_and_equation_tabs_follow_text_width(tmp_path: Path, m
     assert result.returncode == 0, result.stdout + result.stderr
     document = Document(output)
     for section in document.sections:
+        assert section.page_width.cm == pytest.approx(18, abs=0.001)
         assert section.top_margin.cm == pytest.approx(2.54, abs=0.001)
         assert section.bottom_margin.cm == pytest.approx(2.54, abs=0.001)
         assert section.left_margin.cm == pytest.approx(3.17, abs=0.001)
@@ -60,3 +61,57 @@ def test_docx_page_margins_and_equation_tabs_follow_text_width(tmp_path: Path, m
         assert positions["right"] == text_width
         assert next(paragraph for paragraph in document.paragraphs if paragraph.text.startswith("where")).style.name == "Para Where"
     assert reference.read_bytes() == original
+
+
+def test_convert_page_and_table_widths(tmp_path: Path, rust_executable: Path, snapshot_update: bool) -> None:
+    """Keep saved grids, merged cell spans and AutoFit across a Word/Markdown round trip."""
+    from docx.shared import Cm, Twips
+    from snapshot_utils import assert_snapshot
+
+    doc = Document()
+    doc.sections[0].page_width = Cm(18)
+    doc.sections[0].left_margin = doc.sections[0].right_margin = Cm(3)
+    # The first grid uses percentage width with a merged heading. A captionless
+    # table following it must keep its own physical width and layout.
+    for kind, total, widths, auto in [
+        ("pct", 5000, [1234, 2010, 3560], True),
+        ("dxa", 5100, [1437, 3663], False),
+        ("auto", 0, [2300, 2900], True),
+        ("dxa", 6000, [1800, 4200], True),
+    ]:
+        if kind == "pct":
+            doc.add_paragraph("Table 1 Measurements")
+        table = doc.add_table(rows=2, cols=len(widths))
+        table.autofit = auto
+        for i, size in enumerate(widths):
+            table.columns[i].width = Twips(size)
+            for j in range(2):
+                cell = table.cell(j, i)
+                cell.width = Twips(size)
+                cell.text = f"{kind} {i}" if j == 0 else str(i)
+        if kind == "pct":
+            table.cell(0, 1).merge(table.cell(0, 2)).text = "Readings"
+        width = table._tbl.tblPr.find(qn("w:tblW"))
+        width.set(qn("w:type"), kind)
+        width.set(qn("w:w"), str(total))
+    # Word can store a preferred total even if it has not computed the grid yet.
+    doc.tables[-1].columns[0].width = Twips(0)
+    doc.save(tmp_path / "geometry.docx")
+    output = tmp_path / "converted"
+    env = {**os.environ, "PAPPER_RESOURCE_ROOT": str(ROOT), "PAPPER_HOME": str(tmp_path / "state")}
+    for cwd, args in [(tmp_path, ["convert", "geometry.docx", "-o", "converted", "--offline"]),
+                      (output, ["build", "docx", "geometry.md", "--no-mathtype", "-o", "rebuilt.docx"])]:
+        result = subprocess.run([str(rust_executable), *args], cwd=cwd, env=env, capture_output=True,
+                                text=True, encoding="utf-8", timeout=90)
+        assert result.returncode == 0, result.stdout + result.stderr
+    rebuilt = Document(output / "rebuilt.docx")
+    assert rebuilt.sections[0].page_width == doc.sections[0].page_width
+    for old, new in zip(doc.tables, rebuilt.tables, strict=True):
+        assert old.autofit == new.autofit
+        assert old._tbl.tblPr.find(qn("w:tblW")).attrib == new._tbl.tblPr.find(qn("w:tblW")).attrib
+        if all(c.width for c in old.columns):
+            assert [c.width for c in new.columns] == [c.width for c in old.columns]
+            assert [c.width for c in new.rows[0].cells] == [c.width for c in old.rows[0].cells]
+    md = (output / "geometry.md").read_text(encoding="utf-8")
+    assert_snapshot(md, ROOT / "tests/snapshot_cases_convert/page_layout/snapshots-content/table_widths.md",
+                    update=snapshot_update)

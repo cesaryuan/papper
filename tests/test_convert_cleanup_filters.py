@@ -346,7 +346,7 @@ def test_convert_pairs_word_table_caption(
     assert result.returncode == 0, result.stdout + result.stderr
     markdown = (output / "table-captions.md").read_text(encoding="utf-8")
     assert markdown.count("武汉市**车辆类型组成**") == 1
-    assert ': 武汉市**车辆类型组成** {#tbl:_Ref202795830 original-number="表2‑1"}' in markdown
+    assert ': 武汉市**车辆类型组成** {#tbl:_Ref202795830 original-number="表2‑1"' in markdown
     assert "[@tbl:_Ref202795830]" in markdown
     assert_snapshot(
         markdown, ROOT / "tests/snapshot_cases_convert/table_captions/snapshots-content/word_table_captions.md",
@@ -407,12 +407,12 @@ def test_convert_pairs_bilingual_word_table_captions(
     markdown = (tmp_path / "out/bilingual-table.md").read_text(encoding="utf-8")
     assert "185" in markdown
     if expected:
-        assert f': **各事件样本数** {{#tbl:_Ref123451 caption-en="**Sample counts**" original-number="{expected}"}}' in markdown
+        assert f': **各事件样本数** {{#tbl:_Ref123451 caption-en="**Sample counts**" original-number="{expected}"' in markdown
         assert markdown.count("[@tbl:_Ref123451]") == 2
         assert markdown.count("各事件样本数") == 1
     else:
         assert f"{chinese} **各事件样本数**" in markdown
-        assert ': **Sample counts** {#tbl:_Ref123452 original-number="Table 4‑2"}' in markdown
+        assert ': **Sample counts** {#tbl:_Ref123452 original-number="Table 4‑2"' in markdown
         assert 'caption-en=' not in markdown
 
 

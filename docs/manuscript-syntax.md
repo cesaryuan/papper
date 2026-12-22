@@ -1716,6 +1716,37 @@ style. Independently styled nested tables retain their own cell styles. Without
 this attribute, cells use the normal table text style. DOCX and HTML support
 this setting.
 
+### Aligning Text Inside Tables
+
+Use colons in the separator row to align each column. In this example,
+the item names align left, the groups are centered and the values align
+right. The caption's `alignment` positions the entire table on the page.
+
+```markdown
+| Item | Group | Value |
+|:-----|:-----:|------:|
+| A    | Test  |    42 |
+
+: Measurements {#tbl:measurements alignment="center"}
+```
+
+For a DOCX exception in one cell, put a paragraph format block inside a
+grid table. Here the heading is centered above a right-aligned number.
+
+```markdown
++-------+--------------------------+
+| Item  | ::: {alignment="center"} |
+|       | Value                    |
+|       | :::                      |
++:======+=========================:+
+| A     | 42                       |
++-------+--------------------------+
+```
+
+Convert uses the same notation for ordinary Word tables, including text
+aligned by an inherited paragraph style. Review cells containing lists or
+nested tables, where individual paragraph overrides may be lost.
+
 ### 1. Table Attributes
 
 Set table caption attributes for cell margins, spacing, row height, alignment,
@@ -1733,9 +1764,10 @@ For tables that should not have a visible caption, use an attribute-only caption
 - `revision_rows="1,2,3"` - Mark changed or added 1-based rows in red text
 - `revision_columns="6,7"` - Mark changed or added 1-based columns in red text
 - `revision_rows="*"` or `revision_columns="*"` - Mark the entire table and its caption in red text
-- `alignment="center"` - Table alignment (left, center, right)
+- `alignment="center"` positions the table as a whole (left, center, right). See [Aligning Text Inside Tables](#aligning-text-inside-tables) for cell text.
 - `autofit="window"` - Autofit behavior (fixed, content, window)
-- `column_widths="3cm,7cm"` sets fixed DOCX column widths and takes priority over `autofit`. Give one positive length per physical column, including columns joined by merged cells. A merged cell uses the sum of their widths. For a borderless two-column layout, use `: {custom-style="TableNoBorder" column_widths="3cm,7cm"}`.
+- `width="12cm"` sets the preferred total width in DOCX. Use a positive length (`cm`, `mm`, `in`, `pt`) up to 22 inches, a percentage of the available text width from `0.02%` to `100%`, or `auto` for no preferred width.
+- `column_widths="3cm,7cm"` sets fixed DOCX column widths when `width` is omitted. Give one positive length per physical column, including columns joined by merged cells. A merged cell uses the sum of their widths. For a borderless two-column layout, use `: {custom-style="TableNoBorder" column_widths="3cm,7cm"}`.
 
 Revision row and column numbers are 1-based and include the table header row.
 
@@ -1799,9 +1831,28 @@ does not affect generated equation or subfigure layouts.
 Per-table `autofit="window"`, `autofit="content"`, or `autofit="fixed"` takes
 priority over the global switch. `fixed` preserves the authored widths and
 disables automatic resizing. Set `alignment` separately to control a table's
-alignment. The optional top-level `reply.tableAutofit` setting overrides the
-manuscript setting for reviewer replies. This is a Papper setting outside
-`pandocMetadata`; manuscript YAML does not override it.
+alignment. To override the project setting for one manuscript, put
+`tableAutofit` under `papperSettings` in its YAML header. Use
+`reply.tableAutofit` for reviewer replies.
+
+In DOCX, specify a preferred total width and let Word redistribute the columns
+as content changes. For example, this table starts with two columns of 3 and
+9 cm and a preferred total of 12 cm.
+
+```markdown
+| ID | Description |
+|----|-------------|
+| A  | Measurement |
+
+: Results {#tbl:results width="12cm" column_widths="3cm,9cm" autofit="content"}
+```
+
+You can omit `column_widths` to let Word choose the column split. An explicit
+`width` overrides the preferred total implied by `content` or `window`.
+Both modes allow Word to expand the table for long unbreakable content.
+For a fixed layout, use `width="12cm" autofit="fixed"`. If you specify only
+`column_widths` and omit `width`, their sum sets the total and the columns
+remain fixed even when a different AutoFit mode is configured.
 
 ## Importing Word Documents
 
@@ -2045,6 +2096,11 @@ setting becomes `papperSettings.docxBalanceCharacterWidths` when present.
 Convert preserves linked even-page footers on title sheets. For example, a
 page number in `footerEven` can appear on the inner cover even when the
 ordinary footer is empty and the abstract restarts numbering at 1.
+
+Convert saves `docxPageWidth` when the sections share a paper width.
+For ordinary body tables it carries the preferred width, saved column widths
+and AutoFit mode in the table caption attributes, including on tables without
+a visible caption. Incomplete grids may require manual column widths.
 
 Convert also records line spacing from frequently used body and bibliography
 styles in `papperSettings.docxStyle`. For example, `Body Text: {lineSpacing: 1.25}`

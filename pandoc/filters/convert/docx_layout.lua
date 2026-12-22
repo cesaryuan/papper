@@ -16,6 +16,7 @@ local toc = dofile(pandoc.path.join {directory, 'docx_layout_toc.lua'})
 local toc_styles = dofile(pandoc.path.join {directory, 'docx_layout_toc_styles.lua'})
 local images = dofile(pandoc.path.join {directory, 'docx_layout_images.lua'})
 local cover = dofile(pandoc.path.join {directory, 'docx_layout_cover.lua'})
+local tables = dofile(pandoc.path.join {directory, 'docx_layout_tables.lua'})
 local spacing = dofile(pandoc.path.join {directory, 'docx_layout_spacing.lua'})
 local R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 
@@ -219,10 +220,11 @@ local function collect_sections(body, rels, entries)
       local count = lines and tonumber(xml.attr(lines, 'countBy') or '0')
       record.lineNumbers = count and count > 0
         and ({continuous='continuous', newPage='restart-page', newSection='restart-section'})[restart] or 'false'
+      local size = xml.child(props, 'pgSz')
+      record.pageWidth = size and tonumber(xml.attr(size, 'w') or '')
       local svg_mode = os.getenv('PAPPER_CONVERT_SUBFIGURE_SVG')
       if #result == 0 and (svg_mode == '1' or svg_mode == 'all' or svg_mode == 'irregular') then
-        local size = xml.child(props, 'pgSz')
-        local w = size and tonumber(xml.attr(size, 'w'))
+        local w = record.pageWidth
         local l = margins and tonumber(xml.attr(margins, 'left'))
         local r = margins and tonumber(xml.attr(margins, 'right'))
         if w and l and r and w > l + r then record.figureWidth = (w - l - r) / 20 end
@@ -310,6 +312,12 @@ local function import_page_settings(meta, sections)
   local settings = meta.papperSettings or {}
   local first = sections[1]
   if next(first.margins) then settings.docxPageMargins = pandoc.MetaMap(first.margins) end
+  -- A global page width cannot express a mixture of portrait and landscape sections.
+  local width = first.pageWidth
+  for _, section in ipairs(sections) do
+    if section.pageWidth ~= width then width = nil; break end
+  end
+  if width and width > 0 then settings.docxPageWidth = ('%gpt'):format(width / 20) end
   settings.docxShowLineNumbers = first.lineNumbers ~= 'false' and first.lineNumbers or false
   meta.papperSettings = pandoc.MetaMap(settings)
   for index = #sections, 2, -1 do
@@ -655,6 +663,7 @@ function Pandoc(document)
   end
 
   local rewritten, section_index, border_count, refs_count, xml_changed = {}, 1, 0, 0, false
+  local table_count = 0
   -- Detect whole directories before per-paragraph field recovery unwraps simple fields.
   local depth = toc.find(body.children)
   if depth > 0 then
@@ -671,6 +680,12 @@ function Pandoc(document)
       node, did_unwrap = fields.prepare(node, false, body_field_marker, recover_reference)
       if did_unwrap then xml_changed = true end
       border_count = border_count + prepare_paragraphs(node, styles, marker, true)
+      if xml.is(node, 'tbl') and not node.coverLayout then
+        tables.mark(node, styles, property, function(info)
+          table_count = table_count + 1
+          return marker_paragraph(body, marker({tableLayout=info}))
+        end)
+      end
     end
     rewritten[#rewritten + 1] = node
     if section_index < #sections and index == sections[section_index].ending then
@@ -696,7 +711,7 @@ function Pandoc(document)
   local first = sections[1]
   manifest.initial = had_story or #sections > 1 or first.pageStart ~= nil or first.pageFormat ~= nil
     or first.differentFirstPage == 'true' or first.gridType == 'linesAndChars' or first.gridType == 'snapToChars'
-  local has_layout = manifest.initial or serial > #references + border_count + refs_count + sequence_count + image_count
+  local has_layout = manifest.initial or serial > #references + border_count + refs_count + sequence_count + image_count + table_count
   -- Directory-only imports must not override the manuscript's default page stories.
   local before_toc = serial
   rewritten = toc.mark(rewritten, function(record) return marker_paragraph(body, marker(record)) end)
@@ -725,6 +740,7 @@ function Pandoc(document)
   -- Layout recovery rereads the package; keep citation parsing enabled here too,
   -- otherwise restored page breaks turn citation fields back into formatted text.
   local parsed = pandoc.read(pandoc.zip.Archive(zip_entries):bytestring(), 'docx+citations', PANDOC_READER_OPTIONS)
+  if table_count > 0 then parsed = tables.restore(parsed, records) end
   for name, value in pairs(document.meta) do parsed.meta[name] = value end
   if #references > 0 then parsed = heading_refs.resolve(parsed, references) end
   -- A leading Word paragraph marker interrupts Pandoc's Title/Author metadata

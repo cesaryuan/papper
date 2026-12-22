@@ -565,7 +565,6 @@ fn validate_field(name: &str, value: &Value) -> Result<Value> {
         "docxPageWidth" if value.is_null() || value.is_string() || value.is_number() => {
             Ok(value.clone())
         }
-        "docxPageWidth" if value.is_boolean() => Ok(json!(u8::from(value.as_bool().unwrap()))),
         "docxPageWidth" => bail!("docxPageWidth must be a length value"),
         "docxReferenceDoc" if value.as_str().is_some_and(|path| !path.trim().is_empty()) => {
             Ok(value.clone())

@@ -823,6 +823,30 @@ fn set_grid_widths(table: &mut Element, widths: &[i64]) {
     }
 }
 
+/// Set a Word preferred width independently of whether columns may reflow.
+fn preferred_width(table: &mut Element, value: &str) -> Result<()> {
+    let value = value.trim();
+    let (kind, amount) = if value == "auto" {
+        ("auto", 0)
+    } else if let Some(percent) = value.strip_suffix('%') {
+        // Word measures percentages in fiftieths of a percent.
+        let percent = percent.trim().parse::<f64>()?;
+        anyhow::ensure!((0.02..=100.0).contains(&percent), "expected 0.02% to 100%");
+        ("pct", (percent * 50.0).round() as i64)
+    } else {
+        let amount = super::formatting::length_twips(&Value::String(value.into()))?;
+        anyhow::ensure!(
+            (1..=31680).contains(&amount),
+            "expected a positive width up to 22 inches"
+        );
+        ("dxa", amount)
+    };
+    let width = table.word("w:tblPr").word("w:tblW");
+    width.set("w:type", kind);
+    width.set("w:w", amount);
+    Ok(())
+}
+
 /// Apply physical column widths to a fixed grid, independent of Markdown source line lengths.
 fn column_widths(table: &mut Element, value: &str) -> Result<()> {
     let widths = value
@@ -1038,11 +1062,6 @@ fn table_metadata_in(
                         };
                         table.word("w:tblPr").word("w:jc").set("w:val", alignment);
                     }
-                    "autofit" => {
-                        if !attributes.contains_key("column_widths") {
-                            autofit(table, &value)?;
-                        }
-                    }
                     "column_widths" => column_widths(table, &value)?,
                     "revision_rows" | "revision_columns" => {
                         let all = value.trim() == "*";
@@ -1081,6 +1100,20 @@ fn table_metadata_in(
             if let Err(error) = apply {
                 eprintln!("[DOCX] Failed to apply table setting {key}={value}: {error}");
             }
+        }
+        // With no explicit total, column_widths retains its original fixed-grid contract.
+        // With a total, the grid supplies initial widths and AutoFit is independent.
+        let width = attributes.get("width").and_then(Value::as_str);
+        if (width.is_some() || !attributes.contains_key("column_widths"))
+            && let Some(mode) = attributes.get("autofit").and_then(Value::as_str)
+            && let Err(error) = autofit(table, mode)
+        {
+            eprintln!("[DOCX] Failed to apply table setting autofit={mode}: {error}");
+        }
+        if let Some(value) = width
+            && let Err(error) = preferred_width(table, value)
+        {
+            eprintln!("[DOCX] Failed to apply table setting width={value}: {error}");
         }
         if attributes.get("equation_terms").and_then(Value::as_str) == Some("true") {
             equation_terms_layout(table, text_width_dxa, font_pt);

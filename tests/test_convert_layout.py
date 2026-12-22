@@ -75,6 +75,42 @@ def run_papper(executable: Path, directory: Path, *arguments: str) -> subprocess
     return result
 
 
+def test_convert_cell_alignment_across_merged_rows(tmp_path: Path, rust_executable: Path) -> None:
+    """Keep inherited alignments and local exceptions through an editable Markdown round trip."""
+    document = Document()
+    align = WD_ALIGN_PARAGRAPH
+    document.styles["Normal"].paragraph_format.alignment = align.CENTER
+    number = document.styles.add_style("Amount", WD_STYLE_TYPE.PARAGRAPH)
+    number.paragraph_format.alignment = align.RIGHT
+    amount = document.styles.add_style("Revenue", WD_STYLE_TYPE.PARAGRAPH)
+    amount.base_style = number
+    table = document.add_table(rows=4, cols=3)
+    table.cell(0, 0).text = "Group"
+    table.cell(0, 1).merge(table.cell(0, 2)).text = "Measurements"
+    table.cell(1, 0).merge(table.cell(2, 0)).text = "First"
+    table.cell(3, 0).text = "Second"
+    for row in range(1, 4):
+        table.cell(row, 1).text = f"Item {row}"
+        table.cell(row, 1).paragraphs[0].alignment = align.LEFT
+        table.cell(row, 2).text = str(row * 10)
+        table.cell(row, 2).paragraphs[0].style = amount
+    # An exception after a vertical merge must stay in the third column.
+    table.cell(2, 2).paragraphs[0].alignment = align.CENTER
+    table.cell(3, 1).add_paragraph("Note").alignment = align.RIGHT
+    document.save(tmp_path / "cells.docx")
+    run_papper(rust_executable, tmp_path, "convert", "cells.docx", "-o", "out")
+    run_papper(rust_executable, tmp_path / "out", "build", "docx", "cells.md",
+               "--no-mathtype", "-o", "rebuilt.docx")
+    rebuilt = Document(tmp_path / "out/rebuilt.docx").tables[0]
+    actual = {p.text: p.alignment for row in rebuilt.rows for cell in row.cells for p in cell.paragraphs}
+    assert actual == {
+        "Group": align.CENTER, "Measurements": align.CENTER,
+        "First": align.CENTER, "Second": align.CENTER,
+        "Item 1": align.LEFT, "Item 2": align.LEFT, "Item 3": align.LEFT, "Note": align.RIGHT,
+        "10": align.RIGHT, "20": align.CENTER, "30": align.RIGHT,
+    }
+
+
 @pytest.mark.parametrize("mode", ["chinese", "english", "export"])
 def test_convert_toc_style_differences(tmp_path: Path, rust_executable: Path, mode: str) -> None:
     """Retain inherited directory typography without duplicating matching or exported values."""

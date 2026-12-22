@@ -6,6 +6,7 @@
 local directory = pandoc.path.directory(PANDOC_SCRIPT_FILE)
 local fields = dofile(pandoc.path.join {directory, 'docx_layout_fields.lua'})
 local borders = dofile(pandoc.path.join {directory, 'docx_layout_borders.lua'})
+local tables = dofile(pandoc.path.join {directory, 'docx_layout_tables.lua'})
 local writer = 'markdown-simple_tables-multiline_tables'
 
 --- Serialize story content without adding local paragraph-alignment blocks.
@@ -48,6 +49,7 @@ end
 
 --- Detach imported stories and turn their boundaries into public Papper configuration.
 function Pandoc(document)
+  document = document:walk({Table=tables.publish})
   document = borders.restore(document)
   local metadata = document.meta['papper-convert-layout']
   if not metadata then return document end

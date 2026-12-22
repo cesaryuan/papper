@@ -263,7 +263,7 @@ pub fn prepare_docx_metadata(effective: &EffectiveMetadata) -> Result<EffectiveM
     Ok(prepared)
 }
 
-/// Prepare reference styles and margins before Pandoc derives document formatting and image widths.
+/// Prepare reference styles and page geometry before Pandoc sizes images and tables.
 pub fn prepare_reference(
     resources: &ResourcePaths,
     effective: &EffectiveMetadata,
@@ -271,6 +271,16 @@ pub fn prepare_reference(
     work_dir: &Path,
 ) -> Result<Option<PathBuf>> {
     let settings = &effective.pmt_settings;
+    let page_width = settings
+        .fields()
+        .docx_page_width
+        .as_ref()
+        .map(formatting::configured_length_twips)
+        .transpose()
+        .context("Invalid docxPageWidth")?;
+    if page_width.is_some_and(|width| !(1..=31680).contains(&width)) {
+        bail!("docxPageWidth must be positive and at most 22 inches");
+    }
     let margins = settings
         .fields()
         .docx_page_margins
@@ -281,8 +291,8 @@ pub fn prepare_reference(
         .docx_style
         .as_ref()
         .is_some_and(|styles| styles.iter().next().is_some());
-    // Retaining reference margins with null must not skip configured text styles.
-    if margins.is_none() && !has_styles {
+    // Retaining reference margins must not skip an explicit paper width or text styles.
+    if margins.is_none() && page_width.is_none() && !has_styles {
         return Ok(override_path.map(Path::to_path_buf));
     }
     let bundled = resources
@@ -295,7 +305,7 @@ pub fn prepare_reference(
         formatting::apply_styles(&mut styles, settings)?;
         package.set_xml("word/styles.xml", &styles);
     }
-    if let Some(margins) = margins {
+    if margins.is_some() || page_width.is_some() {
         let mut document = package.xml("word/document.xml")?;
         let mut parsed = Vec::new();
         for (side, aliases) in [
@@ -304,7 +314,9 @@ pub fn prepare_reference(
             ("left", vec!["left", "inside"]),
             ("right", vec!["right", "outside"]),
         ] {
-            if let Some(value) = aliases.iter().find_map(|alias| margins.get(*alias)) {
+            if let Some(value) =
+                margins.and_then(|m| aliases.iter().find_map(|alias| m.get(*alias)))
+            {
                 let amount = formatting::configured_length_twips(value)?;
                 if amount < 0 {
                     bail!("docxPageMargins.{side} must be greater than or equal to 0");
@@ -312,14 +324,33 @@ pub fn prepare_reference(
                 parsed.push((format!("w:{side}"), amount));
             }
         }
+        let mut no_text_area = false;
         document.visit_mut(&mut |element| {
             if element.name == "w:sectPr" {
-                let margins = element.word("w:pgMar");
-                for (name, amount) in &parsed {
-                    margins.set(name, amount);
+                if !parsed.is_empty() {
+                    let margins = element.word("w:pgMar");
+                    for (name, amount) in &parsed {
+                        margins.set(name, amount);
+                    }
+                }
+                if let Some(width) = page_width {
+                    let size = element.word("w:pgSz");
+                    size.set("w:w", width);
+                    // A printer's named paper size can conflict with the custom width.
+                    size.attrs.remove("w:code");
+                    if let Some(margins) = element.child("w:pgMar") {
+                        let reserved: i64 = ["w:left", "w:right"]
+                            .iter()
+                            .filter_map(|side| margins.attr(side)?.parse::<i64>().ok())
+                            .sum();
+                        no_text_area |= width <= reserved;
+                    }
                 }
             }
         });
+        if no_text_area {
+            bail!("docxPageWidth must exceed the sum of the left and right margins");
+        }
         package.set_xml("word/document.xml", &document);
     }
     let target = work_dir.join("reference.docx");
