@@ -297,10 +297,8 @@ borderless tables. Inspect the `sectionBreak` grid settings and the
 `docxBalanceCharacterWidths` option if a title wraps differently. Complex
 tables and floating objects may still need manual layout.
 
-When consecutive title sections have a blank ordinary footer, Convert can
-defer an inherited even-page counter to the following section that restarts
-numbering at 1. The counter must match that section's ordinary footer in
-content and alignment. Independent or labelled cover footers stay in place.
+Title sheets retain the source document's footer inheritance. Restarting page
+numbering in a later section does not move or clear an earlier page counter.
 
 Convert records line spacing from recognized body and bibliography styles.
 Repeated captioned tables can also supply spacing for figures, captions, and

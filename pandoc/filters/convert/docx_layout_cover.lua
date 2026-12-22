@@ -172,7 +172,6 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
       end
     end
     if large == 0 or blank < 3 or #items > 20 then break end
-    section.titleSheet = true
     for _, item in ipairs(items) do
       if item.p then
         insert_marker(item.p, marker({cover=item.attrs}))

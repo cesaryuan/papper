@@ -426,7 +426,7 @@ def test_convert_figure_and_table_gaps(
 def test_convert_inherited_even_footer_on_title_sheets(
     tmp_path: Path, rust_executable: Path, label: str,
 ) -> None:
-    """Keep page counters off the covers without losing later even pages or custom footer text."""
+    """Retain the original even-page footer across title sheets and a numbering restart."""
     document = Document()
     document.settings.odd_and_even_pages_header_footer = True
     first = document.sections[0]
@@ -459,11 +459,10 @@ def test_convert_inherited_even_footer_on_title_sheets(
     run_papper(rust_executable, output, "build", "docx", "headings.md", "--no-mathtype", "-o", "rebuilt.docx")
     rebuilt = Document(output / "rebuilt.docx")
     cover, inner, abstract = rebuilt.sections
-    for section in (cover, inner):
-        paragraph = section.even_page_footer.paragraphs[0]
-        assert paragraph.text == (label + "- 1 -" if label else "")
-        assert bool(list(paragraph._p.iter(qn("w:instrText")))) == bool(label)
-    for footer, prefix in [(abstract.footer, ""), (abstract.even_page_footer, label)]:
+    assert rebuilt.settings.odd_and_even_pages_header_footer
+    for section in (inner, abstract):
+        assert section.even_page_footer.is_linked_to_previous
+    for footer, prefix in [(cover.even_page_footer, label), (abstract.footer, "")]:
         assert footer.paragraphs[0].text == prefix + "- 1 -"
         assert [f.text.strip() for f in footer._element.iter(qn("w:instrText"))] == ["PAGE"]
 

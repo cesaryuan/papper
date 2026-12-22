@@ -2011,11 +2011,9 @@ layout cells, and mixed formatting within a line may require manual adjustment.
 For documents with a character grid, Word's character width compatibility
 setting becomes `papperSettings.docxBalanceCharacterWidths` when present.
 
-If two or more title sheets have a blank ordinary footer and a linked even-page
-counter that matches the first numbered section's footer, Convert starts that
-counter at the section restarting on page 1. This prevents an isolated page
-number on the inner cover. Check `footerEven` on the first `sectionBreak` if
-you intend to number the covers.
+Convert preserves linked even-page footers on title sheets. For example, a
+page number in `footerEven` can appear on the inner cover even when the
+ordinary footer is empty and the abstract restarts numbering at 1.
 
 Convert also records line spacing from frequently used body and bibliography
 styles in `papperSettings.docxStyle`. For example, `Body Text: {lineSpacing: 1.25}`
