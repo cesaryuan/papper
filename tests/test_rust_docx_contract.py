@@ -242,9 +242,9 @@ def test_native_package_editor_preserves_unknown_parts_and_cancels_inherited_equ
     paragraph = reopened.paragraphs[0]
     assert paragraph.style.name == "Para Equation"
     assert paragraph.style.base_style.name == "Body Text"
-    assert paragraph.paragraph_format.space_before.pt == 3
     assert paragraph._p.pPr.find(qn("w:tabs")) is None
-    assert dict(paragraph._p.pPr.find(qn("w:spacing")).attrib) == {qn("w:before"): "60"}
+    # Direct spacing on the input must not mask later edits to Para Equation.
+    assert paragraph._p.pPr.find(qn("w:spacing")) is None
     assert [(tab.position.inches, tab.alignment) for tab in paragraph.style.paragraph_format.tab_stops] == [
         (1, WD_TAB_ALIGNMENT.CLEAR), (3, WD_TAB_ALIGNMENT.CENTER), (6, WD_TAB_ALIGNMENT.RIGHT),
     ]

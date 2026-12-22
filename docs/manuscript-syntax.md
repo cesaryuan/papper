@@ -523,12 +523,14 @@ table label (for example, `Figure` or `图`), including when English captions
 are present. English-caption lists, lists including subfigures, and builds
 without native crossrefs select caption paragraphs by style.
 
-Directories are dynamic Word fields. Papper requests a field update when Word
-opens a document containing a directory. Until Word updates them, they display
-`Update field in Word.`; the build does not compute directory pages. In desktop
-Word, right-click each directory and choose **Update Field**, then **Update
-entire table**. Repeat after editing headings, captions, or pagination. Other
-viewers may require a manual update or may not support Word fields.
+Directories are dynamic Word fields. Papper marks each directory for an update
+on open without requesting an update of all fields in the document. Word can
+update a directory before it finishes paginating a long document. If you see
+`Update field in Word.` or repeated page numbers, wait for pagination to finish,
+right-click the directory in desktop Word and choose **Update Field**, then
+**Update entire table**. If the directory changes length, update its page
+numbers again after pagination. Other viewers may require a manual update or
+may lack support for Word fields.
 
 ### Section Breaks
 
@@ -1049,10 +1051,13 @@ $$ {#eq:linear-model}
 See @eq:linear-model for the prediction model.
 ```
 
-In DOCX, numbered MathType equations and copied numbered equations in reviewer
-replies use the `Para Equation` paragraph style. The formula is centered and the
-number is aligned to the right edge of the text area. This style also centers
-the formula and number vertically on their line.
+In DOCX, numbered display equations use the `Para Equation` paragraph style
+for both native Word and MathType equations, including copied numbered equations
+in reviewer replies. The formula is centered and the number is aligned to the
+right edge of the text area. Line spacing and space before and after the
+equation inherit from `Body Text` by default. Set any of these properties on
+`Para Equation` in `docxStyle` to override it. Inline equations keep the spacing
+of their surrounding paragraph.
 
 A paragraph beginning with the standalone word `where` immediately after a
 display equation uses the `Para Where` style in DOCX and HTML. In HTML, it

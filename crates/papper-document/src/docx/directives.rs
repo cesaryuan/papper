@@ -15,7 +15,7 @@ pub(super) fn apply(
     styles: &mut Element,
 ) -> Result<bool> {
     let mut changed = false;
-    let mut update = false;
+    let mut has_directory = false;
     let mut records = Vec::new();
     let mut invalid = None;
     document.visit(&mut |element| {
@@ -32,7 +32,7 @@ pub(super) fn apply(
             }
         }
         if element.name == "w:instrText" && element.direct_text().trim_start().starts_with("TOC ") {
-            update = true;
+            has_directory = true;
         }
     });
     if let Some(error) = invalid {
@@ -58,7 +58,7 @@ pub(super) fn apply(
             changed = true;
         }
     }
-    if update
+    if has_directory
         && let Some(index) = style_index(styles, "TOC Heading")
         && let Node::Element(style) = &styles.children[index]
         && let Some(identifier) = style.attr("w:styleId")
@@ -120,11 +120,15 @@ pub(super) fn apply(
         sections(package, document, &records, &stories)?;
         changed = true;
     }
-    if update {
+    if has_directory {
+        // Each directory already carries w:dirty. A document-wide refresh on
+        // open also activates MathType and replaces the embedded WMF previews.
         let mut settings = package.xml("word/settings.xml")?;
-        settings.word("w:updateFields").set("w:val", "true");
-        package.set_xml("word/settings.xml", &settings);
-        changed = true;
+        if settings.child("w:updateFields").is_some() {
+            settings.remove("w:updateFields");
+            package.set_xml("word/settings.xml", &settings);
+            changed = true;
+        }
     }
     Ok(changed)
 }

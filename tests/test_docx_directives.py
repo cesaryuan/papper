@@ -127,7 +127,13 @@ def test_insertions_survive_finalization_and_preserve_section_stories(
         './/w:tc/w:p[w:pPr/w:pStyle[starts-with(@w:val,"PapperSubfigureCaption")]]',
     )
     assert len(panel_paragraphs) == 4
-    assert document.settings.element.find(qn("w:updateFields")).get(qn("w:val")) == "true"
+    # Opening a directory should not ask Word to regenerate unrelated OLE previews.
+    assert not document.settings.element.xpath('./w:updateFields[not(@w:val="false" or @w:val="0")]')
+    starts = document.element.xpath(
+        './/w:p[.//w:instrText[contains(., "TOC ")]]'
+        '//w:fldChar[@w:fldCharType="begin" and @w:dirty="true"]'
+    )
+    assert len(starts) == 1 + len(directories)
     assert any(value.get(qn("w:type")) == "page" for value in document.element.iter(qn("w:br")))
     with ZipFile(output) as archive:
         for name in archive.namelist():

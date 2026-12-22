@@ -63,6 +63,63 @@ def test_docx_page_margins_and_equation_tabs_follow_text_width(tmp_path: Path, m
     assert reference.read_bytes() == original
 
 
+@pytest.mark.parametrize("mathtype", [False, True])
+@pytest.mark.parametrize("override", [False, True])
+def test_equation_spacing_follows_body_and_para_equation(
+    tmp_path: Path, rust_executable: Path, mathtype: bool, override: bool,
+) -> None:
+    """Keep live Word style inheritance and allow per-property equation overrides."""
+    from docx.oxml import OxmlElement
+    from docx.shared import Pt
+
+    (tmp_path / "paper.md").write_text(
+        '---\ntitle: Spacing\n---\n\n[]{t="toc"}\n\n# Example\n\nInline $a$.\n\n$$ a+b $$ {#eq:sum}\n',
+        encoding="utf-8",
+    )
+    settings = (
+        "docxStyle:\n  Body Text:\n    lineSpacing: 1.25\n"
+        "    paragraphSpacing: {before: 3pt, after: 6pt}\n"
+    )
+    if override:
+        # Some journal references request a global field update and lack Papper's equation style.
+        reference = Document(ROOT / "pandoc/manuscript-template/reference-doc.docx")
+        reference.styles["Para Equation"].delete()
+        update = OxmlElement("w:updateFields")
+        update.set(qn("w:val"), "true")
+        reference.settings.element.append(update)
+        reference.save(tmp_path / "journal.docx")
+        settings += "  Para Equation:\n    lineSpacing: 1.75\n    paragraphSpacing: {after: 8pt}\n"
+        settings += "docxReferenceDoc: journal.docx\n"
+    (tmp_path / "style.yml").write_text(settings, encoding="utf-8")
+    result = subprocess.run(
+        [str(rust_executable), "build", "docx", "paper.md", "-o", "paper.docx",
+         "--mathtype" if mathtype else "--no-mathtype"], cwd=tmp_path,
+        env={**os.environ, "PAPPER_RESOURCE_ROOT": str(ROOT), "PAPPER_HOME": str(tmp_path / "state")},
+        capture_output=True, text=True, encoding="utf-8", timeout=90,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    doc = Document(tmp_path / "paper.docx")
+    assert not doc.settings.element.xpath('./w:updateFields[not(@w:val="false" or @w:val="0")]')
+    assert next(p for p in doc.paragraphs if p.text.startswith("Inline")).style.name != "Para Equation"
+    if mathtype:
+        equations = [p for p in doc.paragraphs if "\t" in p.text and p._p.xpath(".//w:object")]
+        assert len(equations) == 1
+    else:
+        equations = [cell.paragraphs[0] for cell in doc.tables[0].rows[0].cells]
+        assert equations[1]._p.xpath(".//m:oMath")
+    for p in equations:
+        assert p.style.name == "Para Equation"
+        assert not p._p.xpath("./w:pPr/w:spacing")
+    style = equations[0].style
+    assert style.base_style.name == "Body Text"
+    assert style.base_style.paragraph_format.line_spacing == 1.25
+    assert style.base_style.paragraph_format.space_before == Pt(3)
+    assert style.base_style.paragraph_format.space_after == Pt(6)
+    assert style.paragraph_format.line_spacing == (1.75 if override else None)
+    assert style.paragraph_format.space_before is None
+    assert style.paragraph_format.space_after == (Pt(8) if override else None)
+
+
 def test_convert_page_and_table_widths(tmp_path: Path, rust_executable: Path, snapshot_update: bool) -> None:
     """Keep saved grids, merged cell spans and AutoFit across a Word/Markdown round trip."""
     from docx.shared import Cm, Twips

@@ -152,6 +152,10 @@ pub(crate) fn apply_styles(styles: &mut Element, settings: &PmtSettings) -> Resu
     let Some(configured) = &settings.fields().docx_style else {
         return Ok(());
     };
+    // A custom reference may lack Para Equation when its overrides are applied.
+    if configured.iter().any(|(name, _)| name == "Para Equation") {
+        equation_style(styles)?;
+    }
     for (name, raw) in configured.iter() {
         let Some(style) = get_style_mut(styles, name) else {
             eprintln!("[DOCX] Style '{name}' was not found, skipping");
@@ -379,6 +383,35 @@ pub(crate) fn set_line_numbers(section: &mut Element, restart: Option<&str>) {
     }
 }
 
+/// Keep a live style link for both equation layouts, respecting an explicit parent.
+pub(super) fn equation_style(styles: &mut Element) -> Result<&mut Element> {
+    if style_index(styles, "Para Equation").is_none() {
+        let mut style = Element::with_attrs(
+            "w:style",
+            &[
+                ("w:type", "paragraph"),
+                ("w:customStyle", "1"),
+                ("w:styleId", "ParaEquation"),
+            ],
+        );
+        style.push(Element::with_attrs("w:name", &[("w:val", "Para Equation")]));
+        styles.push(style);
+    }
+    let body = style_index(styles, "Body Text")
+        .or_else(|| style_index(styles, "正文文本"))
+        .or_else(|| style_index(styles, "Normal"))
+        .and_then(|index| match &styles.children[index] {
+            Node::Element(style) => style.attr("w:styleId").map(str::to_owned),
+            _ => None,
+        });
+    let style = get_style_mut(styles, "Para Equation").unwrap();
+    if style.child("w:basedOn").is_none() {
+        let base = body.ok_or_else(|| anyhow::anyhow!("Missing body style for Para Equation"))?;
+        style.word("w:basedOn").set("w:val", base);
+    }
+    Ok(style)
+}
+
 /// Apply the named equation paragraph style only to top-level tab-layout equations.
 pub(crate) fn apply_para_equation(document: &mut Element, styles: &mut Element) -> Result<()> {
     let Some(body) = document.child("w:body") else {
@@ -406,19 +439,14 @@ pub(crate) fn apply_para_equation(document: &mut Element, styles: &mut Element) 
     if indices.is_empty() {
         return Ok(());
     }
-    let body_index = style_index(styles, "Body Text")
-        .or_else(|| style_index(styles, "正文文本"))
-        .ok_or_else(|| anyhow::anyhow!("Neither 'Body Text' nor '正文文本' style was found"))?;
-    let Node::Element(body_style) = &styles.children[body_index] else {
-        unreachable!()
-    };
-    let base_id = body_style
-        .attr("w:styleId")
-        .unwrap_or("BodyText")
-        .to_owned();
+    let style = equation_style(styles)?;
+    let style_id = style.attr("w:styleId").unwrap_or("ParaEquation").to_owned();
+    let mut current_id = style
+        .child("w:basedOn")
+        .and_then(|base| base.attr("w:val"))
+        .map(str::to_owned);
     let mut inherited_positions = BTreeSet::new();
     let mut visited = BTreeSet::new();
-    let mut current_id = Some(base_id.clone());
     while let Some(identifier) = current_id.filter(|identifier| visited.insert(identifier.clone()))
     {
         let Some(style) = styles
@@ -472,21 +500,7 @@ pub(crate) fn apply_para_equation(document: &mut Element, styles: &mut Element) 
         bail!("DOCX margins leave no equation width")
     };
     let center = (right as f64 / 2.0).round_ties_even() as i64;
-    if style_index(styles, "Para Equation").is_none() {
-        let mut style = Element::with_attrs(
-            "w:style",
-            &[
-                ("w:type", "paragraph"),
-                ("w:customStyle", "1"),
-                ("w:styleId", "ParaEquation"),
-            ],
-        );
-        style.push(Element::with_attrs("w:name", &[("w:val", "Para Equation")]));
-        styles.push(style);
-    }
     let style = get_style_mut(styles, "Para Equation").unwrap();
-    let style_id = style.attr("w:styleId").unwrap_or("ParaEquation").to_owned();
-    style.word("w:basedOn").set("w:val", &base_id);
     let properties = style.word("w:pPr");
     properties.remove("w:tabs");
     let tabs = properties.word("w:tabs");
@@ -508,12 +522,6 @@ pub(crate) fn apply_para_equation(document: &mut Element, styles: &mut Element) 
         &[("w:pos", &right.to_string()), ("w:val", "right")],
     ));
     properties.word("w:textAlignment").set("w:val", "center");
-    let spacing = properties.word("w:spacing");
-    spacing.set("w:line", "240");
-    spacing.set("w:lineRule", "auto");
-    spacing.attrs.remove("w:after");
-    spacing.set("w:afterLines", "50");
-    spacing.set("w:afterAutospacing", "0");
     set_bool(style, "w:semiHidden", false);
     set_bool(style, "w:qFormat", true);
     let body = document.child_mut("w:body").unwrap();
@@ -523,20 +531,8 @@ pub(crate) fn apply_para_equation(document: &mut Element, styles: &mut Element) 
             properties.word("w:pStyle").set("w:val", &style_id);
             properties.remove("w:textAlignment");
             properties.remove("w:tabs");
-            if let Some(spacing) = properties.child_mut("w:spacing") {
-                for key in [
-                    "w:after",
-                    "w:afterLines",
-                    "w:afterAutospacing",
-                    "w:line",
-                    "w:lineRule",
-                ] {
-                    spacing.attrs.remove(key);
-                }
-                if spacing.attrs.is_empty() && spacing.children.is_empty() {
-                    properties.remove("w:spacing");
-                }
-            }
+            // Direct spacing would mask Para Equation. Authored local overrides run later.
+            properties.remove("w:spacing");
         }
     }
     Ok(())

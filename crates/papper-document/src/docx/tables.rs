@@ -1175,20 +1175,26 @@ fn hidden_borders(properties: &mut Element, tag: &str, sides: &[&str]) {
 }
 
 /// Format structural equation grids while preserving the equation's visible contents.
-pub(crate) fn format_equations(document: &mut Element) {
+pub(crate) fn format_equations(document: &mut Element, styles: &mut Element) -> Result<()> {
     let Some(body) = document.child_mut("w:body") else {
-        return;
+        return Ok(());
     };
-    for table in body.elements_mut().filter(|table| table.name == "w:tbl") {
-        if !is_equation(table) {
-            continue;
+    let mut tables = body
+        .elements_mut()
+        .filter(|table| table.name == "w:tbl" && is_equation(table))
+        .peekable();
+    if tables.peek().is_some() {
+        let style = super::formatting::equation_style(styles)?;
+        let id = style.attr("w:styleId").unwrap_or("ParaEquation");
+        for table in tables {
+            format_equation(table, id);
         }
-        format_equation(table);
     }
+    Ok(())
 }
 
-/// Apply the existing width distribution, border removal, and compact paragraph spacing.
-fn format_equation(table: &mut Element) {
+/// Keep native equations centered and their labels right-aligned with the shared equation style.
+fn format_equation(table: &mut Element, style_id: &str) {
     let number = table
         .elements()
         .find(|row| row.name == "w:tr")
@@ -1306,25 +1312,14 @@ fn format_equation(table: &mut Element) {
                 .filter(|paragraph| paragraph.name == "w:p")
             {
                 let properties = paragraph.word("w:pPr");
-                properties.remove("w:pStyle");
-                let spacing = properties.word("w:spacing");
-                spacing.set("w:before", "40");
-                spacing.set("w:after", "40");
-                spacing.set("w:line", "240");
-                spacing.set("w:lineRule", "auto");
-                if let Some(indentation) = properties.child_mut("w:ind") {
-                    for attr in [
-                        "w:firstLine",
-                        "w:firstLineChars",
-                        "w:hanging",
-                        "w:hangingChars",
-                    ] {
-                        indentation.attrs.remove(attr);
-                    }
-                    if indentation.attrs.is_empty() {
-                        properties.remove("w:ind");
-                    }
-                }
+                properties.word("w:pStyle").set("w:val", style_id);
+                properties.remove("w:spacing");
+                // Body Text may indent the first line. Keep the formula centered in its cell.
+                let indent = properties.word("w:ind");
+                indent.attrs.remove("w:hanging");
+                indent.attrs.remove("w:hangingChars");
+                indent.set("w:firstLine", "0");
+                indent.set("w:firstLineChars", "0");
             }
         }
     }

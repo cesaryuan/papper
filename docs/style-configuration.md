@@ -156,6 +156,28 @@ equations and reports the fallback. If MathType returns a translation failure
 message for an individual formula and no selected converter succeeds, Papper
 keeps that formula as a native Word equation, even if a preview is available.
 
+Numbered display equations in both modes use the `Para Equation` paragraph
+style. By default, it inherits line spacing and space before and after the
+paragraph from `Body Text`. To use 1.25-line spacing for body text and single
+spacing with extra space around numbered equations, set the following in
+`style.yml`.
+
+```yaml
+docxStyle:
+  Body Text:
+    lineSpacing: 1.25
+  Para Equation:
+    lineSpacing: 1
+    paragraphSpacing:
+      before: 3pt
+      after: 6pt
+```
+
+Each property inherits independently. For example, setting only
+`paragraphSpacing.after` on `Para Equation` leaves line spacing and space
+before the equation under the control of `Body Text`. Inline equations keep
+the spacing of their surrounding paragraph.
+
 When `papper convert` detects MathType objects or recovers MathType equations,
 it writes `mathtype: true` under `papperSettings` in the generated manuscript.
 This overrides a project-level `mathtype: false`. Remove the manuscript setting

@@ -138,15 +138,14 @@ def assert_panel_directory_targets(rendered: pymupdf.Document) -> None:
 
 def assert_word_directory_fonts(rendered: pymupdf.Document) -> None:
     """Check the fonts Word actually used for linked entries after updating the directories."""
-    # Restrict matches to rows with dot leaders on the directory page. Body headings
-    # can still use SimHei when Hyperlink incorrectly forces the TOC text to SimSun.
+    # Match only directory rows. The Chinese defaults are SimHei for TOC 1 and SimSun for TOC 2.
     rows = [
         line["spans"] for block in rendered[0].get_text("dict")["blocks"]
         for line in block.get("lines", [])
         if any("..." in span["text"] for span in line["spans"])
     ]
     for label, family in (
-        ("研究方法", "SimHei"), ("实验细节", "SimHei"),
+        ("研究方法", "SimHei"), ("实验细节", "SimSun"),
         ("Methods", "TimesNewRomanPS"), ("Details", "TimesNewRomanPS"),
         ("中文双语图", "SimSun"), ("中文双语表", "SimSun"),
     ):

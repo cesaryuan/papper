@@ -173,7 +173,7 @@ when `docxPageMargins` is null; the final DOCX postprocessor does not reapply
 writable width of the final document. The source reference is left unchanged. Page
 numbers use Word `PAGE` fields and the `page number` character style. Removing
 page-number fields through the legacy visibility setting preserves other footer
-content; builds without directory fields do not request a document-wide field update.
+content. Page numbers do not require a document-wide field update.
 
 The CLI writes exact `docxHeader.content` and `docxFooter.content` into separate request-local Markdown files.
 [`docx_footer.lua`](../pandoc/filters/docx/docx_footer.lua) uses Pandoc's YAML
@@ -289,8 +289,11 @@ point, line-based, and automatic spacing attributes to zero so inherited
 line-based or automatic spacing cannot override it.
 The same rule runs in mandatory finalization without optional postprocessing.
 All figure/table list placeholders also use `Table of Figures`.
-Directory fields are dirty and set `updateFields`; layout and final
-directory results are computed by Word. DATE results are normalized only in
+Directory fields carry `w:dirty` individually. For documents with directories,
+finalization removes `w:updateFields` from the settings because a global refresh
+can activate MathType and replace embedded WMF previews on open. Word computes
+the directory results and can require another update after pagination.
+DATE results are normalized only in
 test snapshots because the actual published cache uses the build date.
 
 Named character styles receive only run typography from `docxStyle`; reference
@@ -433,16 +436,16 @@ the equation label. DOCX metadata transports the revision state to the native
 post-processor, which colors the native Word equation. This coloring does not
 survive conversion to MathType OLE objects.
 
-DOCX equation layout is derived automatically using a three-column layout table
-with a separate text number. This keeps Word math and MathType equations
-centered while native numbering fields remain right-aligned. Copied, labeled
-equations in reviewer replies use the manuscript's number with a DOCX tab-stop
-layout instead.
+Numbered native Word equations use a three-column layout table with a centered
+formula and a right-aligned number. All three cell paragraphs use `Para Equation`
+and suppress inherited first-line indentation. Both this layout and the tab
+layout leave line spacing and space before and after the paragraph to the
+style, which defaults to inheriting from `Body Text`.
 
 MathType's manuscript template and the copied-equation reply resolver emit only
 tab runs around the formula and number. The native `Para Equation` style supplies
 the center/right tab stops measured from the final DOCX section, together with
-vertical character alignment and equation spacing. Raw inline XML must not emit
+vertical character alignment. Raw inline XML must not emit
 `w:pPr`: Pandoc already owns that paragraph's property block, and a second block
 can prevent Word from applying the named style on open.
 Reply resolution rewrites copied display math as InlineMath for this tab layout.

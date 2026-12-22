@@ -3552,8 +3552,6 @@
       "</w:decimalSymbol>",
       "<w:listSeparator w:val=\",\">",
       "</w:listSeparator>",
-      "<w:updateFields w:val=\"true\">",
-      "</w:updateFields>",
       "</w:settings>"
     ]
   },

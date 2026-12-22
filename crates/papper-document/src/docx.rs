@@ -413,7 +413,7 @@ fn postprocess_package(
     tables::normalize_subfigure_tables(&mut document);
     let equation_terms_tables = tables::table_metadata(&mut document, &styles)?;
     captions::keep_groups(&mut document, &styles);
-    tables::format_equations(&mut document);
+    tables::format_equations(&mut document, &mut styles)?;
     formatting::apply_para_equation(&mut document, &mut styles)?;
     if options.reply_style_formatting {
         formatting::apply_reply_style(&mut document, &mut styles);
