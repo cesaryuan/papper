@@ -1,6 +1,8 @@
 The reported transpose formula:
 
-$$\mathbf{\Sigma }_i^t=(E-\boldsymbol{\mu }_i^t)(E-\boldsymbol{\mu }_i^t)^{{\textrm{T}}}$$
+$$
+\mathbf{\Sigma }_i^t=(E-\boldsymbol{\mu }_i^t)(E-\boldsymbol{\mu }_i^t)^{{\textrm{T}}}
+$$
 
 Inline transpose $x^{\textrm{T}}$ and scoped text $x+{\textrm{AB{CD}EF}}+y$.
 
@@ -14,8 +16,10 @@ Other commands remain $\mathrm{T}+\textrm{T}+\rms+\rmfamily+\\rm$.
 
 Comments keep their braces and commands:
 
-$${\textrm{A% } \rm ignored
-B}}$$
+$$
+{\textrm{A% } \rm ignored
+B}}
+$$
 
 Code stays literal: `\rm T`.
 
@@ -27,7 +31,9 @@ Inline hats $\mathbf{\hat{C}}+\mathcal{\hat{C}}$ and nested fonts $\mathbf{\math
 
 Display math, nested hats, and scripts inside the font wrapper:
 
-$$\hat{\mathbf{C}_{i}} + \mathcal{\mathbf{\hat{\hat{D}}}}$$
+$$
+\hat{\mathbf{C}_{i}} + \mathcal{\mathbf{\hat{\hat{D}}}}
+$$
 
 Spaced command and group syntax $\mathbf{\hat{ C }}$.
 
@@ -41,15 +47,19 @@ Escaped braces and percent $\mathbf{\hat{C\{D\}\%}}$.
 
 Comments inside the operand keep their braces and commands:
 
-$$\mathbf{\hat{C% } \hat{\mathcal{ignored}}
-D}}$$
+$$
+\mathbf{\hat{C% } \hat{\mathcal{ignored}}
+D}}
+$$
 
 Comments outside the font wrapper keep the operand intact:
 
-$$\hat{% \hat{\mathbf{ignored}}
-\mathbf{C}}$$
+$$
+\hat{% \hat{\mathbf{ignored}}
+\mathbf{C}}
+$$
 
-Literal control symbols $\\hat{\mathbf{C}}$ and unmatched groups \$\\hat{`\mathbf{C}`{=tex}\$.
+Literal control symbols $\\hat{\mathbf{C}}$ and unmatched groups \$`\hat`{=tex}{`\mathbf{C}`{=tex}\$.
 
 Code stays literal: `\hat{\mathbf{C}}`.
 

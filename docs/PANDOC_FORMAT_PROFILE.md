@@ -34,14 +34,14 @@ Org、EPUB、ODT、PPTX、RST、Typst、各 Wiki/幻灯片等格式不再注册�
 
 `scripts/pandoc-server/vendor/pandoc/` 维护两个完整的上游注册表模块及
 `SOURCES.json`，以及保留本地修复的 DOCX 解析模块。
-当前上游 Pandoc 3.12.1 源码 tarball 的固定 SHA-256 是：
+当前上游 Pandoc 3.15 源码 tarball 的固定 SHA-256 是：
 
 ```text
-b37833ca08e7bf58ce4cf7901d358d8dd401213250309824fdb8045fc51788ed
+9709d3fc08d927eabbd158c605490f74bf803fab83287b8e269051c46d9a53b4
 ```
 
 构建工具优先复用匹配的 Cabal 下载归档，否则下载固定 URL；均验证摘要。
-原始源码解包至 `.pmt/pandoc-source/pandoc-3.12.1`，随后使用项目维护的
+原始源码解包至 `.pmt/pandoc-source/pandoc-3.15`，随后使用项目维护的
 Readers/Writers 与 DOCX 解析模块。Cabal 显式引用此本地包，启用 `-split-sections`，
 HTTP、模板嵌入、Lua、citeproc 和 crossref 保留。
 
@@ -69,6 +69,38 @@ CLI 测试不再要求裁剪后的格式列表与完整上游相同，增加真�
 
 本轮工作区另有 PDF 后端迁移改动，格式裁剪收益应以 Worker 的对照衡量；
 最终 wheel 大小包括工作区其余已集成改动，不能全部归因于 Reader/Writer 裁剪。
+
+## 2026-12-22 升级至 Pandoc 3.15
+
+源码版本、归档摘要、Cabal 本地包路径与依赖范围同步更新。
+Hackage 索引固定在 `2026-12-22T01:51:52Z`，保留编译器的 containers 0.8，
+解析至 `pandoc 3.15`、`pandoc-types 1.24`、`pandoc-lua-engine 0.5.5`、
+`pandoc-server 0.1.5`、`pandoc-crossref 0.3.27`、`citeproc 0.14.3`、
+`texmath 0.13.5`、`yamlet 1.0.0.2` 与 `fast-xml 0.2.0.2`；因
+`pandoc-crossref 0.3.27` 已原生声明 `pandoc >=3.15 && <3.16`，移除此前对
+`pandoc-crossref:pandoc` 的 `allow-newer`。格式注册集合保持不变。
+
+四份上游覆盖模块均基于 Pandoc 3.15 rebase：
+- `Readers.hs` / `Writers.hs`：同步 `decodePandoc` 有序元数据读取与 `PandocIO` 特化。
+- `Docx.hs` / `Docx/Parse.hs`：合入单次 `document.xml` 解析、5 字段 `Level`、
+  `mapElemsD`、列表续段缩进、`w:dir`/`w:bdo`/`w:ruby` 与 `fast-xml` 等上游改动，
+  同时保留项目对无编号标题和未闭合 Word 域的本地修复。
+- 适配模块同步：`Papper/Citeproc.hs` 同步 `getPandocDataDirs` CSL 目录搜索与
+  `removeFinalPeriod` 跨 `Link` 边界处理；`Main.hs` 同步 `pandoc-cli` 3.15 的
+  `IOException` 统一错误处理；`Papper/Locator.hs` 与 `PandocCLI/{Lua,Server}.hs`
+  核对与上游一致。
+
+38 份内容快照随上游语义更新：
+- 26 份 DOCX 快照（含 reply）：`docProps/custom.xml` 的全部键值集合保持一致，
+  仅按 Pandoc 3.15 有序元数据输出；其中 6 份 `word/document.xml` 仅去除重复的
+  `<w:jc w:val="center"/>`；所有正文文字、公式、域指令与媒体字节不变。
+- 8 份 HTML 快照：因上游 `trimMath` 不再裁剪展示公式首尾单个换行符，语义规范化后
+  的公式首尾保留单个空白。
+- 3 份 DOCX 导入快照：YAML front matter 字段按源顺序保留，正文不变。
+- `fix_math` 快照：对齐 Pandoc 3.15 `trimMath` 多行展示公式及未闭合数学解析行为。
+
+Windows x86-64 使用 GHC 9.14.1 / Cabal 3.18.1.0 实际编译，剥离符号后 Worker 为
+130,417,152 bytes（未剥离 190,083,072 bytes）。
 
 ## 2026-10-18 升级至 Pandoc 3.12.1
 

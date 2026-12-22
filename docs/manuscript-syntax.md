@@ -61,6 +61,11 @@ Chinese defaults for `zh-CN`. Use the author mappings described below for
 affiliations and correspondence details. Reusable formatting belongs in
 `style.yml`; see [`style-configuration.md`](style-configuration.md).
 
+YAML headers follow YAML 1.2 rules: write boolean options as `true` or `false`
+(`yes`, `no`, `on`, and `off` are treated as plain strings), avoid duplicate
+keys within the same mapping, and metadata fields retain the order in which they
+are written.
+
 ### Per-Manuscript Style Overrides
 
 Use a `papperSettings` mapping in the YAML header to override formatting and

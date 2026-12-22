@@ -1,8 +1,8 @@
 {-
-  Adapted from Pandoc 3.12, src/Text/Pandoc/Citeproc/Locator.hs.
+  Adapted from Pandoc 3.15, src/Text/Pandoc/Citeproc/Locator.hs.
   Copyright (C) 2006-2025 John MacFarlane and Pandoc contributors.
   SPDX-License-Identifier: GPL-2.0-or-later
-  Upstream: https://github.com/jgm/pandoc/tree/3.12
+  Upstream: https://github.com/jgm/pandoc/tree/3.15
   See vendor/pandoc/COPYING.md and COPYRIGHT for the upstream license.
 -}
 

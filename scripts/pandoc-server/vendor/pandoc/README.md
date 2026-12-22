@@ -1,9 +1,9 @@
-# Papper's Pandoc 3.12.1 overrides
+# Papper's Pandoc 3.15 overrides
 
 This directory maintains adapted upstream modules, the original GPL notices,
 and `SOURCES.json` with the immutable Hackage archive identity and supported formats.
 `papper-dev worker` verifies the source archive, prepares a private copy under
-`.pmt/pandoc-source/pandoc-3.12.1`, and installs these modules before Cabal builds it.
+`.pmt/pandoc-source/pandoc-3.15`, and installs these modules before Cabal builds it.
 The normal wheel command performs the same preparation automatically.
 Compiled packages live under `.pmt/pandoc-worker`; source commands select a
 stripped immutable Worker copy through `current.json`, so a running Windows
@@ -27,8 +27,9 @@ the overrides, and run the output snapshots and installed-wheel smoke validation
 The wheel builder verifies the actual prebuilt Worker's reported format profile,
 and ships these modified sources plus their content hashes in its source record.
 
-The overrides are rebased on 3.12.1, including its DOCX table-style map,
-double-strikethrough handling, and caption bookmark preservation. The new upstream
-FODT functions remain exported, while FODT is outside Papper's registered formats.
+The overrides are rebased on 3.15, including `decodePandoc` for ordered metadata,
+`PandocIO` reader/writer specializations, single-pass `document.xml` parsing,
+5-field list `Level` values, `w:dir`/`w:bdo`/`w:ruby` support, and `fast-xml`
+parsing. FODT remains outside Papper's registered formats.
 
-Upstream: <https://hackage.haskell.org/package/pandoc-3.12.1>
+Upstream: <https://hackage.haskell.org/package/pandoc-3.15>

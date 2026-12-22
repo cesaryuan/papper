@@ -1,8 +1,8 @@
 {
   "name": "pandoc",
-  "version": "3.12.1",
-  "source": "https://hackage.haskell.org/package/pandoc-3.12.1/pandoc-3.12.1.tar.gz",
-  "source_sha256": "b37833ca08e7bf58ce4cf7901d358d8dd401213250309824fdb8045fc51788ed",
+  "version": "3.15",
+  "source": "https://hackage.haskell.org/package/pandoc-3.15/pandoc-3.15.tar.gz",
+  "source_sha256": "9709d3fc08d927eabbd158c605490f74bf803fab83287b8e269051c46d9a53b4",
   "overrides": [
     "src/Text/Pandoc/Readers.hs",
     "src/Text/Pandoc/Readers/Docx.hs",

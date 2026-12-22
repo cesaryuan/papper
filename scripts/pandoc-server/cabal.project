@@ -1,8 +1,8 @@
 -- papper-dev prepares this pinned upstream source with tracked registry overrides.
-packages: . ../../.pmt/pandoc-source/pandoc-3.12.1
+packages: . ../../.pmt/pandoc-source/pandoc-3.15
 
 -- Keep Hackage versions and Cabal revisions consistent across wheel platforms.
-index-state: 2026-10-08T02:00:00Z
+index-state: 2026-12-22T01:51:52Z
 
 -- The wheel ships only the worker executable, so Pandoc's templates and other
 -- data files must be embedded instead of looked up in Cabal's build store.
@@ -12,15 +12,12 @@ package pandoc
   -- to satisfy stale TLS bounds, silently breaking remote CSL and images.
   flags: +embed_data_files +http
 
--- Crossref 0.3.25 still declares pandoc <3.12. Its exposed library API remains
--- compatible; verify crossref output against snapshots after relaxing this bound.
 -- GHC's bundled Haddock 1.11 also builds with base 4.22/containers 0.8, but its
 -- Hackage bounds lag behind. Rebuilding mtl requires rebuilding this dependency.
 -- Aeson 2.3 and time 1.16 retain the APIs used by the listed Lua/HTTP helpers;
 -- their old upper bounds need targeted relaxation, never a global allow-newer.
 allow-newer:
-    pandoc-crossref:pandoc
-  , haddock-library:base
+    haddock-library:base
   , haddock-library:containers
   , pandoc-lua-marshal:aeson
   , hslua-aeson:aeson
@@ -59,14 +56,13 @@ allow-newer:
 -- of installed compiler libraries or outdated parent bounds. Constraints do not
 -- introduce dependencies on platforms where the named package is unused.
 constraints:
-    pandoc == 3.12.1
+    pandoc == 3.15
 -- Keep the compiler's containers version to avoid unrelated dependency rebuilds.
   , containers == 0.8
   , any.Cabal >= 3.18.1.0
   , any.Cabal-syntax >= 3.18.1.0
   , QuickCheck == 2.19.0.0
-  , crypton == 2.1.7
-  , gridtables == 0.1.1.0
+  , gridtables >= 0.1.1.1
   , isocline == 1.1.0
   , tagged == 0.9
   , text-iso8601 == 0.2.0.0

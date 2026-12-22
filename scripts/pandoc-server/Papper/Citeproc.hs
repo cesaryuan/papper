@@ -1,8 +1,8 @@
 {-
-  Adapted from Pandoc 3.12, src/Text/Pandoc/Citeproc.hs.
+  Adapted from Pandoc 3.15, src/Text/Pandoc/Citeproc.hs.
   Copyright (C) 2006-2025 John MacFarlane and Pandoc contributors.
   SPDX-License-Identifier: GPL-2.0-or-later
-  Upstream: https://github.com/jgm/pandoc/tree/3.12
+  Upstream: https://github.com/jgm/pandoc/tree/3.15
   See vendor/pandoc/COPYING.md and COPYRIGHT for the upstream license.
 -}
 
@@ -27,6 +27,7 @@ import Text.Pandoc.Builder (Inlines, Many(..), deleteMeta, setMeta)
 import qualified Text.Pandoc.Builder as B
 import Text.Pandoc.Definition as Pandoc
 import Text.Pandoc.Class (PandocMonad(..), getResourcePath, getUserDataDir,
+                          getPandocDataDirs,
                           fetchItem, report, setResourcePath, toTextM)
 import Text.Pandoc.Data (readDataFile)
 import Text.Pandoc.Error (PandocError(..))
@@ -203,9 +204,10 @@ getStyle assets (Pandoc meta _) = do
   let getFile defaultExtension fp = do
         oldRp <- getResourcePath
         mbUdd <- getUserDataDir
-        setResourcePath $ oldRp ++ maybe []
-                                   (\u -> [u <> "/csl",
-                                           u <> "/csl/dependent"]) mbUdd
+        pandocDataDirs <- getPandocDataDirs
+        setResourcePath $ oldRp ++
+          concatMap (\u -> [u <> "/csl", u <> "/csl/dependent"])
+            (maybe id (:) mbUdd pandocDataDirs)
         let resolved = M.findWithDefault fp fp assets
         let fp' = if T.any (=='.') resolved || "data:" `T.isPrefixOf` resolved
                      then resolved
@@ -611,6 +613,8 @@ removeFinalPeriod ils =
   case lastMay ils of
     Just (Span attr ils')
       -> initSafe ils ++ [Span attr (removeFinalPeriod ils')]
+    Just (Link attr ils' tgt)
+      -> initSafe ils ++ [Link attr (removeFinalPeriod ils') tgt]
     Just (Emph ils')
       -> initSafe ils ++ [Emph (removeFinalPeriod ils')]
     Just (Strong ils')
@@ -641,7 +645,7 @@ bcp47LangToIETF bcplang =
       return Nothing
     Right lang -> return $ Just lang
 
--- | Interpret path/language metadata exactly as Pandoc 3.12 does.
+-- | Interpret path/language metadata exactly as Pandoc 3.15 does.
 -- | Meta value to text using Pandoc's citation semantics.
 metaValueToText :: MetaValue -> Maybe Text
 metaValueToText (MetaString t) = Just t

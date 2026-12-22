@@ -785,7 +785,7 @@ impl RemoteAssets {
             &self.agent
         }
         .get(url)
-        .set("User-Agent", "pandoc/3.12");
+        .set("User-Agent", "pandoc/3.15");
         if path.is_file() {
             if let Some(etag) = record.get("etag").and_then(Value::as_str) {
                 request = request.set("If-None-Match", etag);

@@ -1,6 +1,13 @@
 ---
+title: Layout specimen
 numberSections: false
 papperSettings:
+  docxPageMargins:
+    bottom: 72.0pt
+    left: 90.0pt
+    right: 90.0pt
+    top: 72.0pt
+  docxShowLineNumbers: false
   docxFooter:
     alignment: center
     content: Page **[]{t="pageNum" format="upperRoman"}** of []{t="field" instruction="NUMPAGES" result="12"}
@@ -20,13 +27,6 @@ papperSettings:
       Chapter: **[]{t="field" instruction="STYLEREF 1" result="Chapter 4"}**
 
       $x$
-  docxPageMargins:
-    bottom: 72.0pt
-    left: 90.0pt
-    right: 90.0pt
-    top: 72.0pt
-  docxShowLineNumbers: false
-title: Layout specimen
 ---
 
 []{t="sectionBreak" kind="continuous" differentFirstPage="true" headerDistance="28.0pt" footerDistance="32.0pt" headerEven="Even header" headerFirst="Opening header" headerAlignment="left" footerEven="Even footer" footerFirst="" footerAlignment="left"}

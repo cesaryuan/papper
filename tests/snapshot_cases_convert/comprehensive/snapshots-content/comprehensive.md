@@ -1,7 +1,6 @@
 ---
 csl: "comprehensive.csl"
 zotero-style-id: "http://www.zotero.org/styles/elsevier-vancouver-nodoi"
-bibliography: comprehensive.bib
 numberSections: false
 papperSettings:
   docxPageMargins:
@@ -11,6 +10,7 @@ papperSettings:
     top: 72.0pt
   docxShowLineNumbers: false
   mathtype: true
+bibliography: comprehensive.bib
 ---
 
 # Comprehensive DOCX import {#comprehensive-docx-import .unnumbered}

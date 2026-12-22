@@ -1,6 +1,6 @@
 # Shared Pandoc CLI and persistent HTML worker
 
-This executable provides a Pandoc 3.12.1 CLI and the native half of Papper's
+This executable provides a Pandoc 3.15 CLI and the native half of Papper's
 project-bound HTTP service. Ordinary arguments follow the upstream CLI, including
 stdin/stdout, binary outputs, information requests, Lua and HTTP server modes
 within Papper's supported format profile.
@@ -19,7 +19,7 @@ pmt-pandoc-worker --pmt-worker --config config.json
 The old private `--config PATH` launch convention remains supported for existing
 developer overrides. `--pmt-crossref-version` reports the compiled crossref
 version for Papper diagnostics. Public CLI parsing/error handling follows
-Pandoc 3.12's entry point; it is not a promise of byte-identical output across
+Pandoc 3.15's entry point; it is not a promise of byte-identical output across
 different platforms or dependency builds.
 
 Rust owns the public CLI and HTTP service, metadata preparation, dependency
@@ -48,7 +48,7 @@ Linux inside manylinux 2.28.
 The wheel builder strips symbols from a staging copy of the worker before
 embedding it; the original Cabal output remains available for debugging. This
 uses the trimmed Reader/Writer registries maintained in `vendor/pandoc`.
-The builder verifies the SHA-256 of Pandoc 3.12.1's source archive and prepares
+The builder verifies the SHA-256 of Pandoc 3.15's source archive and prepares
 an independent local package before Cabal builds it. All upstream modules still
 compile; removing unused registry roots lets the linker discard unrelated
 formats. A prebuilt full-format worker is rejected during wheel packaging.
@@ -80,20 +80,23 @@ environment, which can fail with `SameFileError` while copying `Activate.ps1`.
 
 ## Build and install from source
 
-The supported versions are Pandoc 3.12.1, pandoc-crossref 0.3.25, and citeproc
-0.14.1 or newer within 0.14.x. The Pandoc upgrade was audited on 2026-10-18;
-other direct dependency lower bounds retain the 2026-10-02 audit.
+The supported versions are Pandoc 3.15, pandoc-crossref 0.3.27, and citeproc
+0.14.3 or newer within 0.14.x (with `pandoc-types` 1.24). The Pandoc upgrade was
+audited on 2026-12-22; other direct dependency lower bounds retain the
+2026-10-02 audit.
 `cabal.project` pins Pandoc and the Hackage index state.
-The index is fixed to 2026-10-08, when 3.12.1 was published; containers stays at
-the compiler's 0.8 version to avoid unrelated dependency upgrades.
-Targeted `allow-newer` entries cover crossref's still-declared
-`pandoc <3.12` bound and lagging upper bounds in its dependency graph; all
-unlisted bounds remain active. HTTP resource fetching is explicitly enabled so
-the solver cannot silently remove remote CSL/image support to satisfy old TLS
-dependency bounds. Indirect dependencies are also upgraded, including
-crypton 2.1.7, QuickCheck 2.19, tagged 0.9, transformers 0.6.3, and Unicode 18
-data. The worker uses the compatible exposed crossref library API. Source builds
-require GHC 9.14.1 (base 4.22) and Cabal 3.18.1.0; CI uses these versions.
+The index is fixed to 2026-12-22, after 3.15 and pandoc-crossref 0.3.27 were
+published; containers stays at the compiler's 0.8 version to avoid unrelated
+dependency upgrades.
+Targeted `allow-newer` entries cover lagging upper bounds in the dependency
+graph; pandoc-crossref 0.3.27 natively declares `pandoc >=3.15 && <3.16`, and
+all unlisted bounds remain active. HTTP resource fetching is explicitly enabled
+so the solver cannot silently remove remote CSL/image support to satisfy old TLS
+dependency bounds. Indirect dependencies resolve to current compatible releases,
+including crypton 2.3.4, QuickCheck 2.19, tagged 0.9, transformers 0.6.3, and
+Unicode 18 data. The worker uses the compatible exposed crossref library API.
+Source builds require GHC 9.14.1 (base 4.22) and Cabal 3.18.1.0; CI uses these
+versions.
 
 One indirect dependency deliberately stays at its latest compatible release:
 `time-manager 0.3.2`. Version 0.4 changes active-handle `resume` behavior, whereas
@@ -194,10 +197,10 @@ nurseries were tried without a useful warm-build improvement; the default is
 
 ## Adapted upstream sources
 
-`Papper/Citeproc.hs` and `Papper/Locator.hs` derive from Pandoc 3.12's
+`Papper/Citeproc.hs` and `Papper/Locator.hs` derive from Pandoc 3.15's
 `Text.Pandoc.Citeproc`, `Text.Pandoc.Citeproc.Locator`, and the small
 `splitStrWhen` helper in `Text.Pandoc.Shared`:
-[upstream source](https://github.com/jgm/pandoc/tree/3.12/src/Text/Pandoc).
+[upstream source](https://github.com/jgm/pandoc/tree/3.15/src/Text/Pandoc).
 The adapted modules preserve the upstream citation/document algorithms, expose
 prepared-data/result caching, and substitute validated local remote resources.
 Reference parsing still calls Pandoc's exposed `getReferences` implementation.
@@ -211,15 +214,16 @@ embedded runtime. The Rust application's MIT license is unchanged. A future
 Pandoc upgrade must reconcile these adapters against its
 upstream implementations and rerun the complete HTML output tests.
 
-The CLI dispatch in `Main.hs` also follows Pandoc 3.12's
+The CLI dispatch in `Main.hs` also follows Pandoc 3.15's
 `pandoc-cli/src/pandoc.hs`. `vendor/pandoc-cli/PandocCLI/` retains the upstream
 Lua and server launch modules with their original GPL notices. They and the
 adapted entry point are included in wheel source notices. The linked conversion
 library is shared by all modes rather than compiled into separate executables.
 
-The 3.12.1 upgrade rebases the registry and DOCX parser overrides on the new
-archive. The adapted citation, locator and CLI modules were checked against
-upstream; their source algorithms are unchanged in this release. Structured
-CSL name handling uses the updated Pandoc reference parser and citeproc 0.14.1,
-shared by CLI and persistent-worker reference parsing. FODT remains outside Papper's
-supported format profile.
+The 3.15 upgrade rebases the registry and DOCX reader/parser overrides on the
+new archive (`decodePandoc`, `PandocIO` specializations, single-pass `document.xml`
+parsing, and 5-field `Level`), updates `Papper/Citeproc.hs` with
+`getPandocDataDirs` lookup and `Link`-boundary `removeFinalPeriod`, and catches
+`IOException` in `Main.hs` to match `pandoc-cli` 3.15. Metadata now preserves
+field insertion order via `pandoc-types` 1.24, YAML parsing uses `yamlet`
+(YAML 1.2), and FODT remains outside Papper's supported format profile.

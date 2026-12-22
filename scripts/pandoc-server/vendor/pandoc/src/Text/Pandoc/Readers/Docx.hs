@@ -1,4 +1,3 @@
-{-# LANGUAGE CPP               #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE PatternGuards     #-}
 {-# LANGUAGE FlexibleContexts  #-}
@@ -60,6 +59,7 @@ module Text.Pandoc.Readers.Docx
        ) where
 
 import Codec.Archive.Zip
+import Control.Applicative ((<|>))
 import Control.Monad ( liftM, unless )
 import Control.Monad.Reader
     ( asks,
@@ -78,6 +78,7 @@ import Data.List (delete, intersect)
 import qualified Data.List as L
 import Data.Char (isSpace)
 import qualified Data.Map as M
+import qualified Text.Pandoc.MetaFields as MF
 import qualified Data.Text as T
 import Data.Maybe (isJust, fromMaybe, mapMaybe)
 import qualified Data.Sequence as Seq
@@ -113,7 +114,7 @@ readDocx opts bytes =
     Right archive ->
       case archiveToDocxWithWarnings archive of
         Right (docx, parserWarnings) -> do
-          mapM_ (P.report . DocxParserWarning) parserWarnings
+          mapM_ P.report parserWarnings
           (meta, blks) <- docxToOutput opts docx
           return $ Pandoc meta blks
         Left docxerr -> throwError $ PandocSomeError $
@@ -122,6 +123,8 @@ readDocx opts bytes =
                   "couldn't unpack docx container: " <> T.pack err
 
 data DState = DState { docxAnchorMap :: M.Map T.Text T.Text
+                     -- how many keys of docxAnchorMap map to each value
+                     , docxAnchorValues :: M.Map T.Text Int
                      , docxAnchorSet :: Set.Set T.Text
                      , docxImmedPrevAnchor :: Maybe T.Text
                      , docxMediaBag  :: MediaBag
@@ -132,10 +135,26 @@ data DState = DState { docxAnchorMap :: M.Map T.Text T.Text
                      , docxListState :: M.Map (T.Text, T.Text) Integer
                      , docxPrevPara  :: Inlines
                      , docxReferences :: M.Map ItemId (Reference Inlines)
+                     -- the open list levels, innermost first, as
+                     -- (text indentation, level, numId); used to
+                     -- recognize unnumbered paragraphs continuing
+                     -- a list item
+                     , docxOpenListLevels :: [(Integer, T.Text, T.Text)]
                      }
+
+-- | Map an anchor to an identifier, keeping 'docxAnchorValues' in sync.
+insertAnchor :: T.Text -> T.Text -> DState -> DState
+insertAnchor k v s =
+  s { docxAnchorMap = M.insert k v (docxAnchorMap s)
+    , docxAnchorValues = M.insertWith (+) v 1 $
+        case M.lookup k (docxAnchorMap s) of
+          Just old -> M.update (\n -> if n <= 1 then Nothing else Just (n - 1))
+                        old (docxAnchorValues s)
+          Nothing  -> docxAnchorValues s }
 
 instance Default DState where
   def = DState { docxAnchorMap = M.empty
+               , docxAnchorValues = M.empty
                , docxAnchorSet = mempty
                , docxImmedPrevAnchor = Nothing
                , docxMediaBag  = mempty
@@ -144,6 +163,7 @@ instance Default DState where
                , docxListState = M.empty
                , docxPrevPara  = mempty
                , docxReferences = mempty
+               , docxOpenListLevels = []
                }
 
 data DEnv = DEnv { docxOptions       :: ReaderOptions
@@ -217,7 +237,7 @@ bodyPartsToMeta bps = do
         case M.lookup "author" mp of
           Just mv -> M.insert "author" (fixAuthors mv) mp
           Nothing -> mp
-  return $ Meta mp'
+  return $ Meta $ MF.fromList $ M.toList mp'
 
 fixAuthors :: MetaValue -> MetaValue
 fixAuthors (MetaBlocks blks) = MetaList [MetaInlines ils | Para ils <- blks]
@@ -270,6 +290,10 @@ parPartToText (PlainRun run)             = runToText run
 parPartToText (InternalHyperLink _ _ children) =
   T.concat $ map parPartToText children
 parPartToText (ExternalHyperLink _ _ children) =
+  T.concat $ map parPartToText children
+parPartToText (Field _ children) =
+  T.concat $ map parPartToText children
+parPartToText (DirectedRuns _ children) =
   T.concat $ map parPartToText children
 parPartToText _                          = ""
 
@@ -324,7 +348,8 @@ runStyleToTransform rPr' = do
             superscript . go rPr{rVertAlign = Nothing}
         | Just SubScrpt <- rVertAlign rPr =
             subscript . go rPr{rVertAlign = Nothing}
-        | Just "single" <- rUnderline rPr =
+        | Just u <- rUnderline rPr
+        , u /= "none" =
             Pandoc.underline . go rPr{rUnderline = Nothing}
         | otherwise = id
   return $ go rPr'
@@ -344,8 +369,8 @@ runToInlines (Run rs runElems)
       let ils = smushInlines (map runElemToInlines runElems)
       transform <- runStyleToTransform rPr
       return $ transform ils
-runToInlines (Footnote bps) = note . smushBlocks <$> mapM bodyPartToBlocks bps
-runToInlines (Endnote bps) = note . smushBlocks <$> mapM bodyPartToBlocks bps
+runToInlines (Footnote bps) = note <$> notePartsToBlocks bps
+runToInlines (Endnote bps) = note <$> notePartsToBlocks bps
 runToInlines (InlineDrawing fp title alt bs ext) = do
   (lift . lift) $ P.insertMedia fp Nothing bs
   return $ imageWith (extentToAttr ext) (T.pack fp) title $ text alt
@@ -358,6 +383,19 @@ extentToAttr (Just (w, h)) =
   where
     showDim d = tshow (d / 914400) <> "in"
 extentToAttr _ = nullAttr
+
+-- A note is read in the middle of the paragraph that references it.
+-- Text held back from a paragraph whose mark is a tracked change
+-- (docxPrevPara) must therefore neither flow into the note from the
+-- body, nor out of the note into the referencing paragraph.
+notePartsToBlocks :: PandocMonad m => [BodyPart] -> DocxContext m Blocks
+notePartsToBlocks bps = do
+  outerPrevPara <- gets docxPrevPara
+  modify $ \s -> s { docxPrevPara = mempty }
+  blks <- smushBlocks <$> mapM bodyPartToBlocks bps
+  leftover <- gets docxPrevPara
+  modify $ \s -> s { docxPrevPara = outerPrevPara }
+  return $ if null leftover then blks else blks <> para leftover
 
 blocksToInlinesWarn :: PandocMonad m => T.Text -> Blocks -> DocxContext m Inlines
 blocksToInlinesWarn cmtId blks = do
@@ -435,7 +473,7 @@ parPartToInlines' (BookMark _ anchor) =
     -- get whether we're in a header.
     inHdrBool <- asks docxInHeaderBlock
     -- Get the anchor map.
-    anchorMap <- gets docxAnchorMap
+    anchorValues <- gets docxAnchorValues
     -- We don't want to rewrite if we're in a header, since we'll take
     -- care of that later, when we make the header anchor. If the
     -- bookmark were already in uniqueIdent form, this would lead to a
@@ -447,17 +485,16 @@ parPartToInlines' (BookMark _ anchor) =
     immedPrevAnchor <- gets docxImmedPrevAnchor
     case immedPrevAnchor of
       Just prevAnchor | not inHdrBool -> do
-        (modify $ \s -> s { docxAnchorMap = M.insert anchor prevAnchor anchorMap})
+        modify $ insertAnchor anchor prevAnchor
         return mempty
       _ -> do
         exts <- asks (readerExtensions . docxOptions)
         let newAnchor =
-              if not inHdrBool && anchor `elem` M.elems anchorMap
-              then uniqueIdent exts [Str anchor]
-                     (Set.fromList $ M.elems anchorMap)
+              if not inHdrBool && anchor `M.member` anchorValues
+              then uniqueIdent exts [Str anchor] (M.keysSet anchorValues)
               else anchor
         unless inHdrBool
-          (modify $ \s -> s { docxAnchorMap = M.insert anchor newAnchor anchorMap})
+          (modify $ insertAnchor anchor newAnchor)
         return $ spanWith (newAnchor, ["anchor"], []) mempty
 parPartToInlines' (Drawing fp title alt bs ext) = do
   (lift . lift) $ P.insertMedia fp Nothing bs
@@ -472,6 +509,9 @@ parPartToInlines' (InternalHyperLink anchor tooltip children) = do
 parPartToInlines' (ExternalHyperLink target tooltip children) = do
   ils <- smushInlines <$> mapM parPartToInlines' children
   return $ link target tooltip ils
+parPartToInlines' (DirectedRuns dir children) = do
+  ils <- smushInlines <$> mapM parPartToInlines children
+  return $ spanWith ("", [], [("dir", dir)]) ils
 parPartToInlines' (PlainOMath exps) =
   return $ math $ writeTeX exps
 parPartToInlines' (OMathPara exps) =
@@ -591,25 +631,25 @@ makeHeaderAnchor' :: PandocMonad m => Block -> DocxContext m Block
 makeHeaderAnchor' (Header n (ident, classes, kvs) ils)
   | (c:_) <- filter isAnchorSpan ils
   , (Span (anchIdent, ["anchor"], _) cIls) <- c = do
-    hdrIDMap <- gets docxAnchorMap
+    usedIds <- gets (M.keysSet . docxAnchorValues)
     exts <- asks (readerExtensions . docxOptions)
     let newIdent = if T.null ident
-                   then uniqueIdent exts ils (Set.fromList $ M.elems hdrIDMap)
+                   then uniqueIdent exts ils usedIds
                    else ident
         newIls = concatMap f ils where f il | il == c   = cIls
                                             | otherwise = [il]
-    modify $ \s -> s {docxAnchorMap = M.insert anchIdent newIdent hdrIDMap}
+    modify $ insertAnchor anchIdent newIdent
     makeHeaderAnchor' $ Header n (newIdent, classes, kvs) newIls
 -- Otherwise we just give it a name, and register that name (associate
 -- it with itself.)
 makeHeaderAnchor' (Header n (ident, classes, kvs) ils) =
   do
-    hdrIDMap <- gets docxAnchorMap
+    usedIds <- gets (M.keysSet . docxAnchorValues)
     exts <- asks (readerExtensions . docxOptions)
     let newIdent = if T.null ident
-                   then uniqueIdent exts ils (Set.fromList $ M.elems hdrIDMap)
+                   then uniqueIdent exts ils usedIds
                    else ident
-    modify $ \s -> s {docxAnchorMap = M.insert newIdent newIdent hdrIDMap}
+    modify $ insertAnchor newIdent newIdent
     return $ Header n (newIdent, classes, kvs) ils
 makeHeaderAnchor' blk = return blk
 
@@ -695,7 +735,17 @@ normalizeToClassName = T.map go . fromStyleName
              | otherwise = c
 
 bodyPartToBlocks :: PandocMonad m => BodyPart -> DocxContext m Blocks
-bodyPartToBlocks (Heading n style pPr numId lvl mblvlInfo parparts) = do
+bodyPartToBlocks bp =
+  case bp of
+    Paragraph{} -> bodyPartToBlocks' bp
+    ListItem{}  -> bodyPartToBlocks' bp
+    -- anything else ends the open lists:
+    _ -> closeListLevels *> bodyPartToBlocks' bp <* closeListLevels
+ where
+  closeListLevels = modify $ \s -> s{ docxOpenListLevels = [] }
+
+bodyPartToBlocks' :: PandocMonad m => BodyPart -> DocxContext m Blocks
+bodyPartToBlocks' (Heading n style pPr numId lvl mblvlInfo parparts) = do
     ils <- local (\s-> s{docxInHeaderBlock=True})
            (smushInlines <$> mapM parPartToInlines parparts)
     let classes = map normalizeToClassName . delete style
@@ -706,7 +756,7 @@ bodyPartToBlocks (Heading n style pPr numId lvl mblvlInfo parparts) = do
     -- contains no numbered Paragraph for Pandoc's document-wide heuristic.
     -- A resolved list level can also suppress its label.
     let silentLevel = case mblvlInfo of
-                        Just (Level _ fmt label _) ->
+                        Just (Level _ fmt label _ _) ->
                           fmt == "none" || T.null (T.strip label)
                         Nothing -> False
         unnumbered = (hasNumbering || preserveUnnumbered) &&
@@ -722,7 +772,7 @@ bodyPartToBlocks (Heading n style pPr numId lvl mblvlInfo parparts) = do
          let start = case M.lookup (numId, lvl) listState of
                        Nothing -> case mblvlInfo of
                          Nothing -> 1
-                         Just (Level _ _ _ z) -> fromMaybe 1 z
+                         Just (Level _ _ _ z _) -> fromMaybe 1 z
                        Just z -> z + 1
          modify $ \st -> st{ docxListState =
              -- expire all the continuation data for lists of level > this one:
@@ -732,12 +782,118 @@ bodyPartToBlocks (Heading n style pPr numId lvl mblvlInfo parparts) = do
              in M.insert (numId, lvl) start
                   (M.filterWithKey notExpired listState) }
     makeHeaderAnchor $ headerWith ("", headingClasses, []) n ils
-bodyPartToBlocks (Paragraph pPr parparts) = do
+bodyPartToBlocks' (Paragraph pPr parparts) = do
+  openLevels <- gets docxOpenListLevels
+  let leftIndent = (indentation pPr >>= leftParIndent) <|>
+                   (pStyleIndentation pPr >>= leftParIndent)
+  -- An unnumbered paragraph indented like the text of an open list
+  -- item continues that item (this is how pandoc's docx writer and
+  -- Word's "List Continue" styles do multi-paragraph list items):
+  case break (\(ind, _, _) -> Just ind == leftIndent) openLevels of
+    (_, levels@((_, lvl, numId) : _)) | not (numbered pPr) -> do
+      modify $ \s -> s{ docxOpenListLevels = levels }
+      divWith ("", ["list-continuation"], [("level", lvl), ("num-id", numId)])
+        <$> paragraphToBlocks pPr{ indentation = Nothing } parparts
+    _ -> do
+      modify $ \s -> s{ docxOpenListLevels = [] }
+      paragraphToBlocks pPr parparts
+bodyPartToBlocks' (ListItem pPr numId lvl isRestart (Just levelInfo) parparts) = do
+  -- We check whether this current abstract numbering id has previously been
+  -- used, since Docx expects us to pick up where we left off -- unless this
+  -- item explicitly restarts numbering (see #8367).
+  listState <- gets docxListState
+  let startFromState = M.lookup (numId, lvl) listState
+      Level _ fmt txt startFromLevelInfo lvlIndent = levelInfo
+      start = case startFromState of
+        Just n | not isRestart -> n + 1
+        _ -> fromMaybe 1 startFromLevelInfo
+      kvs = [ ("level", lvl)
+            , ("num-id", numId)
+            , ("format", fmt)
+            , ("text", txt)
+            , ("start", tshow start)
+            ]
+  modify $ \st -> st{ docxListState =
+    -- expire all the continuation data for lists of level > this one:
+    -- a new level 1 list item resets continuation for level 2+
+    let notExpired (_, lvl') _ = lvl' <= lvl
+    in M.insert (numId, lvl) start (M.filterWithKey notExpired listState) }
+  -- record the indentation of the item's text, so that we can recognize
+  -- unnumbered paragraphs continuing this item:
+  let textIndent = (indentation pPr >>= leftParIndent) <|> lvlIndent <|>
+                   (pStyleIndentation pPr >>= leftParIndent)
+  modify $ \st -> st{ docxOpenListLevels =
+    maybe id (\ind -> ((ind, lvl, numId) :)) textIndent
+      (filter (\(_, lvl', _) -> lvl' < lvl) (docxOpenListLevels st)) }
+  blks <- paragraphToBlocks pPr parparts
+  return $ divWith ("", ["list-item"], kvs) blks
+bodyPartToBlocks' (ListItem pPr _ _ _ _ parparts) =
+  let pPr' = pPr {pStyle = constructBogusParStyleData "list-paragraph": pStyle pPr}
+  in
+    bodyPartToBlocks $ Paragraph pPr' parparts
+bodyPartToBlocks' (Captioned parstyle parparts bpart) = do
+  bs <- bodyPartToBlocks bpart
+  captContents <- bodyPartToBlocks (Paragraph parstyle parparts)
+  let capt = Caption Nothing (toList captContents)
+  let toCaptioned attr' bls = case bls of
+        [Table attr _cap colspecs thead tbodies tfoot]
+          -> singleton $ Table (attr <> attr') capt colspecs thead tbodies tfoot
+        [Figure attr _cap blks]
+          -> singleton $ Figure (attr <> attr') capt blks
+        [Para im@[Image{}]]
+          -> singleton $ Figure attr' capt [Plain im]
+        [Div attr bls']
+          -> toCaptioned (attr <> attr') bls'
+        [BlockQuote bls']
+          -> toCaptioned attr' bls'
+        _ -> captContents
+  pure $ toCaptioned nullAttr (toList bs)
+bodyPartToBlocks' (Tbl _ _ _ _ []) =
+  return mempty
+bodyPartToBlocks' (Tbl mbsty cap grid look parts) = do
+  let fullCaption = if T.null cap then mempty else plain (text cap)
+  let shortCaption = if T.null cap then Nothing else Just (toList (text cap))
+      cap' = caption shortCaption fullCaption
+      (hdr, rows) = splitHeaderRows (firstRowFormatting look) parts
+
+  headerCells <- rowsToRows hdr
+  bodyCells <- rowsToRows rows
+
+  let widths = map (\n -> if n == 0
+                             then ColWidthDefault
+                             else ColWidth n) grid
+      -- Horizontal column alignment is taken from the first row's cells.
+      numcols = length widths
+      getAlignment (Docx.Cell al colspan _ _) =
+        replicate (fromIntegral colspan) (convertAlign al)
+      getAlignments (Docx.Row _ cs) = concatMap getAlignment cs
+      alignments = take numcols $
+                   (case rows ++ hdr of
+                     [] -> []
+                     r : _ -> getAlignments r) ++
+                   repeat Pandoc.AlignDefault -- see #12166
+
+  extStylesEnabled <- asks (isEnabled Ext_styles . docxOptions)
+  let attr = case mbsty of
+                Just sty | extStylesEnabled -> ("", [], [("custom-style", sty)])
+                _ -> nullAttr
+  return $ compactifyTable
+         $ tableWith attr cap'
+                 (zip alignments widths)
+                 (TableHead nullAttr headerCells)
+                 [TableBody nullAttr 0 [] bodyCells]
+                 (TableFoot nullAttr [])
+bodyPartToBlocks' HRule = pure Pandoc.horizontalRule
+
+-- | Convert a paragraph (also used for the text of list items).
+paragraphToBlocks :: PandocMonad m
+                  => ParagraphStyle -> [ParPart] -> DocxContext m Blocks
+paragraphToBlocks pPr parparts = do
   let getMainPar
         | Just True <- pBidi pPr = do
             let pPr' = pPr { pBidi = Nothing }
             local (\s -> s{ docxInBidi = True })
-              (bodyPartToBlocks (Paragraph pPr' parparts))
+              (paragraphToBlocks pPr' parparts)
         | isCodeDiv pPr = do
             transform <- paragraphStyleToTransform pPr
             return $
@@ -796,86 +952,6 @@ bodyPartToBlocks (Paragraph pPr parparts) = do
       then (<> horizontalRule)
       else id)
     <$> getMainPar
-bodyPartToBlocks (ListItem pPr numId lvl isRestart (Just levelInfo) parparts) = do
-  -- We check whether this current abstract numbering id has previously been
-  -- used, since Docx expects us to pick up where we left off -- unless this
-  -- item explicitly restarts numbering (see #8367).
-  listState <- gets docxListState
-  let startFromState = M.lookup (numId, lvl) listState
-      Level _ fmt txt startFromLevelInfo = levelInfo
-      start = case startFromState of
-        Just n | not isRestart -> n + 1
-        _ -> fromMaybe 1 startFromLevelInfo
-      kvs = [ ("level", lvl)
-            , ("num-id", numId)
-            , ("format", fmt)
-            , ("text", txt)
-            , ("start", tshow start)
-            ]
-  modify $ \st -> st{ docxListState =
-    -- expire all the continuation data for lists of level > this one:
-    -- a new level 1 list item resets continuation for level 2+
-    let notExpired (_, lvl') _ = lvl' <= lvl
-    in M.insert (numId, lvl) start (M.filterWithKey notExpired listState) }
-  blks <- bodyPartToBlocks (Paragraph pPr parparts)
-  return $ divWith ("", ["list-item"], kvs) blks
-bodyPartToBlocks (ListItem pPr _ _ _ _ parparts) =
-  let pPr' = pPr {pStyle = constructBogusParStyleData "list-paragraph": pStyle pPr}
-  in
-    bodyPartToBlocks $ Paragraph pPr' parparts
-bodyPartToBlocks (Captioned parstyle parparts bpart) = do
-  bs <- bodyPartToBlocks bpart
-  captContents <- bodyPartToBlocks (Paragraph parstyle parparts)
-  let capt = Caption Nothing (toList captContents)
-  let toCaptioned attr' bls = case bls of
-        [Table attr _cap colspecs thead tbodies tfoot]
-          -> singleton $ Table (attr <> attr') capt colspecs thead tbodies tfoot
-        [Figure attr _cap blks]
-          -> singleton $ Figure (attr <> attr') capt blks
-        [Para im@[Image{}]]
-          -> singleton $ Figure attr' capt [Plain im]
-        [Div attr bls']
-          -> toCaptioned (attr <> attr') bls'
-        [BlockQuote bls']
-          -> toCaptioned attr' bls'
-        _ -> captContents
-  pure $ toCaptioned nullAttr (toList bs)
-bodyPartToBlocks (Tbl _ _ _ _ []) =
-  return mempty
-bodyPartToBlocks (Tbl mbsty cap grid look parts) = do
-  let fullCaption = if T.null cap then mempty else plain (text cap)
-  let shortCaption = if T.null cap then Nothing else Just (toList (text cap))
-      cap' = caption shortCaption fullCaption
-      (hdr, rows) = splitHeaderRows (firstRowFormatting look) parts
-
-  headerCells <- rowsToRows hdr
-  bodyCells <- rowsToRows rows
-
-  let widths = map (\n -> if n == 0
-                             then ColWidthDefault
-                             else ColWidth n) grid
-      -- Horizontal column alignment is taken from the first row's cells.
-      numcols = length widths
-      getAlignment (Docx.Cell al colspan _ _) =
-        take numcols $ replicate (fromIntegral colspan) (convertAlign al) ++
-                       repeat Pandoc.AlignDefault
-      getAlignments (Docx.Row _ cs) = concatMap getAlignment cs
-      alignments = take numcols $
-                   case hdr ++ rows of
-                     [] -> repeat Pandoc.AlignDefault
-                     r : _ -> getAlignments r
-
-  extStylesEnabled <- asks (isEnabled Ext_styles . docxOptions)
-  let attr = case mbsty of
-                Just sty | extStylesEnabled -> ("", [], [("custom-style", sty)])
-                _ -> nullAttr
-  return $ compactifyTable
-         $ tableWith attr cap'
-                 (zip alignments widths)
-                 (TableHead nullAttr headerCells)
-                 [TableBody nullAttr 0 [] bodyCells]
-                 (TableFoot nullAttr [])
-bodyPartToBlocks HRule = pure Pandoc.horizontalRule
 
 -- replace targets with generated anchors.
 rewriteLink' :: PandocMonad m => Inline -> DocxContext m Inline

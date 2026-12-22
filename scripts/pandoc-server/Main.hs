@@ -3,14 +3,14 @@
 
   Build with `cargo run -p papper-dev -- worker`, which prepares pinned Pandoc
   sources and Papper's supported format registries before invoking Cabal.
-  Ordinary arguments use the Pandoc 3.12 CLI within that format profile;
+  Ordinary arguments use the Pandoc 3.15 CLI within that format profile;
   --pmt-worker --config PATH starts the private worker.
   JSON lines specify an input snapshot, output, and dependency fingerprint.
   Pandoc and crossref run in this process; the citation adapter caches CSL,
   references, and evaluated citations while applying Pandoc's document
   mutations to fresh prose on every request. Changed assets reload defaults.
 
-  CLI dispatch is adapted from Pandoc 3.12's pandoc-cli/src/pandoc.hs,
+  CLI dispatch is adapted from Pandoc 3.15's pandoc-cli/src/pandoc.hs,
   Copyright (C) 2006-2024 John MacFarlane, GPL-2.0-or-later.
 -}
 
@@ -18,6 +18,7 @@
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 
 module Main where
 
@@ -47,7 +48,7 @@ import System.FilePath (isRelative, makeRelative, normalise, takeBaseName, takeD
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdin, stdout)
 import Text.Pandoc.App (Opt (..), convertWithOpts,
                         defaultOpts, options, parseOptionsFromArgs, handleOptInfo, versionInfo)
-import Text.Pandoc.Error (handleError)
+import Text.Pandoc.Error (handleError, PandocError(..))
 import PandocCLI.Lua (getEngine, runLuaInterpreter)
 import PandocCLI.Server (runCGI, runServer)
 import Text.Pandoc.Scripting (ScriptingEngine (..))
@@ -79,7 +80,9 @@ instance FromJSON Request
 
 -- | Dispatch the private worker separately from Pandoc's official CLI modes.
 main :: IO ()
-main = E.handle (handleError . Left) $ do
+main = E.handle (handleError . Left) $
+  E.handle (\(e :: E.IOException) ->
+            handleError (Left (PandocIOError mempty e))) $ do
   args <- getArgs
   case args of
     "--pmt-worker" : workerArgs -> runWorker workerArgs
@@ -96,7 +99,7 @@ main = E.handle (handleError . Left) $ do
             else if System.os == "mingw32" then "pandoc.exe" else "pandoc"
       withProgName cliName $ runCLI args
 
--- | Follow Pandoc 3.12's CLI dispatch, changing only standard crossref execution.
+-- | Follow Pandoc 3.15's CLI dispatch, changing only standard crossref execution.
 runCLI :: [String] -> IO ()
 runCLI rawArgs = do
   program <- getProgName

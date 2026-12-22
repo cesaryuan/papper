@@ -100,8 +100,8 @@ $env:PMT_PANDOC_SERVER_COMMAND = 'C:\path\to\pandoc-server.exe'
 papper build html --start-server --server-port 3030
 ```
 
-The native engine under `scripts/pandoc-server` links Pandoc 3.12 and
-pandoc-crossref 0.3.25, with a dependency-aware citeproc adapter. Platform wheels
+The native engine under `scripts/pandoc-server` links Pandoc 3.15 and
+pandoc-crossref 0.3.27, with a dependency-aware citeproc adapter. Platform wheels
 include this CLI/worker, so PyPI installations need no GHC/Cabal or separate tool
 installation. Worker discovery prefers `PMT_PANDOC_SERVER_WORKER_COMMAND`, then
 the bundled engine, a source build, and `~/.papper/tools/bin` for development.
