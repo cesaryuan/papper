@@ -683,7 +683,7 @@ fn indices(text: &str) -> Result<Vec<usize>> {
 }
 
 /// Check whether a table has the given `w:tblStyle` value.
-fn table_style_is(table: &Element, style_name: &str) -> bool {
+pub(super) fn table_style_is(table: &Element, style_name: &str) -> bool {
     table
         .child("w:tblPr")
         .and_then(|pr| pr.child("w:tblStyle"))
@@ -788,10 +788,14 @@ fn resize_subfigure_table(table: &mut Element, text_width_dxa: i64) {
         assigned += col_width;
         widths.push(col_width);
     }
+    set_grid_widths(table, &widths);
+}
 
+/// Keep the Word grid and each preferred cell width consistent across merged columns.
+fn set_grid_widths(table: &mut Element, widths: &[i64]) {
     let grid = table.word("w:tblGrid");
     grid.children.clear();
-    for &col_width in &widths {
+    for &col_width in widths {
         grid.push(Element::with_attrs(
             "w:gridCol",
             &[("w:w", &col_width.to_string())],
@@ -817,6 +821,29 @@ fn resize_subfigure_table(table: &mut Element, text_width_dxa: i64) {
             column += span;
         }
     }
+}
+
+/// Apply physical column widths to a fixed grid, independent of Markdown source line lengths.
+fn column_widths(table: &mut Element, value: &str) -> Result<()> {
+    let widths = value
+        .split(',')
+        .map(|part| super::formatting::length_twips(&Value::String(part.trim().into())))
+        .collect::<Result<Vec<_>>>()?;
+    let count = table.child("w:tblGrid").map_or(0, |grid| {
+        grid.elements()
+            .filter(|col| col.name == "w:gridCol")
+            .count()
+    });
+    anyhow::ensure!(
+        count == widths.len() && widths.iter().all(|&w| w > 0 && w <= 31680),
+        "column_widths expects {count} positive lengths of at most 22 inches"
+    );
+    autofit(table, "fixed")?;
+    let total = table.word("w:tblPr").word("w:tblW");
+    total.set("w:type", "dxa");
+    total.set("w:w", widths.iter().sum::<i64>());
+    set_grid_widths(table, &widths);
+    Ok(())
 }
 
 /// Unwrap redundant single-cell `FigureTable` wrappers around `TableSubfigure` tables
@@ -1012,8 +1039,11 @@ fn table_metadata_in(
                         table.word("w:tblPr").word("w:jc").set("w:val", alignment);
                     }
                     "autofit" => {
-                        autofit(table, &value)?;
+                        if !attributes.contains_key("column_widths") {
+                            autofit(table, &value)?;
+                        }
                     }
+                    "column_widths" => column_widths(table, &value)?,
                     "revision_rows" | "revision_columns" => {
                         let all = value.trim() == "*";
                         let selected = if all { Vec::new() } else { indices(&value)? };

@@ -454,6 +454,16 @@ directory, then the project directory by default. `--resource-path` replaces thi
 order for both SVG processing and other image formats. A same-named project image
 therefore does not override an image beside the manuscript.
 
+## DOCX Character Widths
+
+Set `docxBalanceCharacterWidths: true` in `style.yml` to enable Word's
+compatibility option for balancing single-byte and double-byte character
+widths. It applies to the whole DOCX and can affect line breaks in bilingual
+titles and tables on a character grid. Set it to `false` to disable it.
+Omitting it or setting it to `null` preserves the reference document's setting.
+The manuscript's `papperSettings.docxBalanceCharacterWidths` overrides the
+project value. Convert retains this option for documents using a character grid.
+
 ## DOCX Line Numbers
 
 Use `docxShowLineNumbers` for continuous, per-page, or per-section DOCX line

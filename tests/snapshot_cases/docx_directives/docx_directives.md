@@ -22,7 +22,7 @@ Results 4
 
 Date: **[]{t="date"}**. Page: *[]{t="pageNum" format="lowerRoman"}*.
 
-[]{t="sectionBreak" pageStart="1" header="**Methods header**" footer='Section page []{t="pageNum"}' headerAlignment="left" footerAlignment="right"}
+[]{t="sectionBreak" pageStart="1" header="**Methods header**" footer='Section page []{t="pageNum"}' headerAlignment="left" footerAlignment="right" gridType="linesAndChars" gridLinePitch="18pt" gridCharSpacing="-0.5pt"}
 
 # Methods 研究方法 {#sec:methods}
 

@@ -10,6 +10,7 @@ mod lists;
 mod mathtype;
 mod native;
 mod note_marks;
+mod ole;
 mod package;
 mod paragraph_format;
 mod reference_import;
@@ -55,6 +56,24 @@ pub fn finalize_docx(
     equations: Option<&DocxMathTypeOptions<'_>>,
 ) -> Result<()> {
     let mut package = Package::open(input)?;
+    let visio_changed = ole::embed_visio(&mut package, input)?;
+    let balance = effective
+        .pmt_settings
+        .fields()
+        .docx_balance_character_widths;
+    if let Some(enabled) = balance {
+        let mut settings = package.xml("word/settings.xml")?;
+        let compat = settings.word("w:compat");
+        compat.remove("w:balanceSingleByteDoubleByteWidth");
+        if enabled {
+            // Compatibility flags precede the version-specific compatSetting entries.
+            compat.children.insert(
+                0,
+                xml::Node::Element(xml::Element::new("w:balanceSingleByteDoubleByteWidth")),
+            );
+        }
+        package.set_xml("word/settings.xml", &settings);
+    }
     let custom_properties_changed = package.normalize_custom_properties()?;
     let (changed, equation_terms_tables) = if let Some(options) = postprocess {
         let equation_terms_tables = postprocess_package(&mut package, effective, options)?;
@@ -68,7 +87,7 @@ pub fn finalize_docx(
             std::collections::BTreeSet::new(),
         )
     };
-    let changed = changed || custom_properties_changed;
+    let changed = changed || custom_properties_changed || visio_changed || balance.is_some();
     let report = if let Some(options) = equations {
         if let Some(marked) = options.marked_output {
             // Explicit inspection keeps the pre-conversion DOCX; ordinary

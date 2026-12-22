@@ -95,7 +95,7 @@ impl SettingField {
             }
             Self::CitationNumberRangeDelimiter | Self::DocxReferenceDoc => NullableString,
             Self::DocxShowLineNumbers => BooleanOrString,
-            Self::DocxShowPageNumbers => NullableBoolean,
+            Self::DocxShowPageNumbers | Self::DocxBalanceCharacterWidths => NullableBoolean,
             Self::DocxFooter | Self::DocxHeader | Self::DocxPageMargins | Self::DocxStyle => {
                 NullableObject
             }

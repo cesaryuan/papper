@@ -69,6 +69,37 @@ pub(crate) fn keep_groups(document: &mut Element, styles: &Element) {
             }
         }
     });
+    paginate_panel_rows(document);
+}
+
+/// Let Word break a multi-row figure between rows. An image with keepNext in the first
+/// paragraph of each row can chain the entire grid onto a fresh page. Keeping rows intact
+/// already binds panels to their own captions. Only the last row needs the overall caption.
+fn paginate_panel_rows(document: &mut Element) {
+    document.visit_mut(&mut |table| {
+        if table.name != "w:tbl" || !super::tables::table_style_is(table, "TableSubfigure") {
+            return;
+        }
+        let count = table.elements().filter(|r| r.name == "w:tr").count();
+        if count < 2 {
+            return;
+        }
+        for (index, row) in table
+            .elements_mut()
+            .filter(|r| r.name == "w:tr")
+            .enumerate()
+        {
+            let last = index + 1 == count;
+            set_bool(row.word("w:trPr"), "w:cantSplit", true);
+            for cell in row.elements_mut().filter(|c| c.name == "w:tc") {
+                for p in cell.elements_mut().filter(|p| p.name == "w:p") {
+                    if p.contains("w:drawing") || p.contains("w:object") {
+                        set_bool(p.word("w:pPr"), "w:keepNext", last);
+                    }
+                }
+            }
+        }
+    });
 }
 
 /// Clear paired main space-after and the inherited leading gap on English table captions.

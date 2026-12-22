@@ -112,6 +112,7 @@ fn setting_schema(field: SettingField, help: &FieldHelp, text_style: &Value) -> 
         SettingField::DocxStyle => ("docx", vec!["html", "docx"]),
         SettingField::DocxShowLineNumbers
         | SettingField::DocxShowPageNumbers
+        | SettingField::DocxBalanceCharacterWidths
         | SettingField::DocxFooter
         | SettingField::DocxHeader
         | SettingField::DocxPageMargins

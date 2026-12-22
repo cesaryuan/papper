@@ -571,6 +571,8 @@ This section starts on an odd page and has empty headers and footers.
 | `headerAlignment`, `footerAlignment` | `center` for all newly supplied content of that kind; also accepts `left` and `right`. Requires at least one corresponding content option. Local paragraph alignment in multiline Markdown can override it. |
 | `headerDistance`, `footerDistance` | Nonnegative distance from the physical top/bottom edge of the paper to the header/footer. Accepts `pt`, `cm`, `mm`, and `in`; numbers without units mean points. Zero is allowed. Omitted: retain the preceding section's distance. |
 | `marginTop`, `marginBottom`, `marginLeft`, `marginRight` | Nonnegative body margins for the following section. Use the same length units as `headerDistance`. Omitted sides retain the preceding section's value. |
+| `gridType` | Word document grid for this section. Use `lines`, `linesAndChars`, `snapToChars`, or `default` to turn the grid off. Omitted grid settings carry over from the preceding section. |
+| `gridLinePitch`, `gridCharSpacing` | Positive line pitch and signed character width adjustment. For example, `[]{t="sectionBreak" gridType="linesAndChars" gridLinePitch="19pt" gridCharSpacing="-0.8pt"}` enables a compact grid. Use `gridType="default"` on the next section to resume normal layout. |
 | `lineNumbers` | `false`, `continuous`, `restart-page`, or `restart-section`. Omitted: retain the preceding section's mode. |
 
 For Roman front matter and decimal chapters, set the format on each section
@@ -1310,6 +1312,20 @@ Use a caption and `fig:` label when you need an ordinary numbered figure.
 For LaTeX, the figure layout may choose its own width; see the two-column
 figure guidance above.
 
+### Editable Visio Drawings in DOCX
+
+Use `visio` to attach a local VSDX drawing to an inline preview in the manuscript body.
+Word can open the embedded copy with Visio. Other output formats display the preview.
+
+```markdown
+![Sensor layout](media/layout.emf){#fig:sensors width="12cm" visio="media/layout.vsdx"}
+```
+
+Keep both files with the manuscript. After editing the VSDX, refresh its preview
+separately. Edits to the object inside an exported DOCX stay in that copy.
+If the drawing is missing or cannot be recognized, the preview remains visible.
+Notes, headers, footers, and images with crop attributes use only the preview.
+
 ### Editable Image Crops in DOCX
 
 Use `crop-left`, `crop-top`, `crop-right`, and `crop-bottom` on an image to
@@ -1444,8 +1460,16 @@ image widths, and separate rows with a blank line. Rows after the first may
 contain fewer panels (such as a `2+2+1` grid where the last row has one
 `width=50%` panel); the remaining cells in that row are padded automatically in
 DOCX and HTML while preserving uniform panel widths and cross-page breaks.
+In Word, a multi-row grid can break between rows. Each row stays with its
+panel captions when it fits on a page. The last row stays with the group caption.
 Customize the `TableSubfigure` table style in your reference DOCX to change the
 group's appearance; ordinary manuscript tables keep their own style.
+
+Converted panels may include `width="50%" original-width="2in" original-height="1in"`.
+In DOCX, the percentage sets the available width. The panel keeps its original
+dimensions if it fits and scales down proportionally if needed. Remove both
+`original-` attributes to let the panel fill its allocation. An explicit height
+or a physical width also overrides this behavior.
 
 For bilingual total and panel captions in HTML and DOCX, add `caption-en` to
 the group and individual panel images as shown in
@@ -1690,6 +1714,7 @@ For tables that should not have a visible caption, use an attribute-only caption
 - `revision_rows="*"` or `revision_columns="*"` - Mark the entire table and its caption in red text
 - `alignment="center"` - Table alignment (left, center, right)
 - `autofit="window"` - Autofit behavior (fixed, content, window)
+- `column_widths="3cm,7cm"` sets fixed DOCX column widths and takes priority over `autofit`. Give one positive length per physical column, including columns joined by merged cells. A merged cell uses the sum of their widths. For a borderless two-column layout, use `: {custom-style="TableNoBorder" column_widths="3cm,7cm"}`.
 
 Revision row and column numbers are 1-based and include the table header row.
 
@@ -1772,6 +1797,10 @@ existing media: identical images reuse their filenames, while different images
 with the same filename receive a content-based suffix and updated Markdown paths.
 Existing edited images are preserved too. Reimporting the same document replaces
 its Markdown file; use a separate output directory to keep multiple Markdown versions.
+
+Embedded `Visio.Drawing.15` drawings in the body retain both their VSDX file
+and the preview as an [editable Visio image](#editable-visio-drawings-in-docx).
+Linked drawings and legacy binary formats can keep only the available preview.
 
 Word headings without automatic numbering are marked `.unnumbered` so a later
 build does not add a section number. Heading links still work, and section
@@ -1959,8 +1988,28 @@ Convert also imports authored pagination and DOCX page stories:
 | Decimal heading outlines, such as `第 1 章`, `1.1`, and `1.1.1` | Heading numbering metadata when the source chapters share a supported format |
 
 Convert preserves dynamic Word heading references in headers when it can
-rebuild the target. For references to a custom Word style that is not
-imported, it retains the field's last displayed text.
+rebuild the target. A custom heading style with a unique matching heading at
+that level in its section can become `[]{t="field" instruction="STYLEREF 1" result="Abstract"}`.
+After editing a heading, update fields in Word. Ambiguous custom targets keep
+the section's text or the saved result. Check inherited fixed even-page headers
+after repagination, especially on short final sections.
+
+For leading title sheets separated by section breaks, Convert recognizes
+centered large text with several blank lines and simple borderless tables.
+It turns empty lines into estimated paragraph spacing and retains fonts, sizes,
+alignment, column widths, and active section grids. Edit the generated paragraph
+blocks and `column_widths` to fine-tune the result. Floating objects, merged
+layout cells, and mixed formatting within a line may require manual adjustment.
+For documents with a character grid, Word's character width compatibility
+setting becomes `papperSettings.docxBalanceCharacterWidths` when present.
+
+Convert also records line spacing from frequently used body and bibliography
+styles in `papperSettings.docxStyle`. For example, `Body Text: {lineSpacing: 1.25}`
+preserves one-and-a-quarter spacing. Repeated captioned Word tables can supply
+single spacing for figures and zero paragraph gaps for captions and table text.
+These settings affect the converted manuscript. Reflow, rebuilt references,
+and regenerated equations can still change pagination.
+
 Line numbering import preserves the switch and restart mode; custom starting
 values and intervals are not retained.
 

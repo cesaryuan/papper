@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -20,6 +21,9 @@ from docx import Document
 from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.section import WD_SECTION_START
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.opc.packuri import PackURI
+from docx.opc.part import Part
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt
@@ -320,6 +324,107 @@ def convert_heading_fixture(document, tmp_path: Path, executable: Path, *options
     output = tmp_path / "converted"
     run_papper(executable, tmp_path, "convert", str(source), "-o", str(output), *options)
     return (output / "headings.md").read_text(encoding="utf-8")
+
+
+def test_convert_title_sheet_and_prose_spacing(tmp_path: Path, rust_executable: Path) -> None:
+    """A title sheet keeps its blank space and narrow columns without reformatting later prose."""
+    document = Document()
+    grid = document.sections[0]._sectPr.find(qn("w:docGrid"))
+    grid.set(qn("w:type"), "linesAndChars")
+    grid.set(qn("w:linePitch"), "380")
+    grid.set(qn("w:charSpace"), "-2048")
+    compat = document.settings.element.find(qn("w:compat"))
+    compat.append(OxmlElement("w:balanceSingleByteDoubleByteWidth"))
+    title = document.styles.add_style("Large title", WD_STYLE_TYPE.PARAGRAPH)
+    title.font.size = Pt(22)
+    title.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    for _ in range(3):
+        document.add_paragraph()
+    document.add_paragraph("Research report", style=title)
+    table = document.add_table(rows=1, cols=2)
+    table.columns[0].width = Pt(92)
+    table.columns[1].width = Pt(161)
+    table.cell(0, 0).text = "Candidate"
+    table.cell(0, 1).text = "Example"
+    section = document.add_section(WD_SECTION_START.NEW_PAGE)
+    section._sectPr.remove(section._sectPr.find(qn("w:docGrid")))
+    document.add_heading("Introduction", level=1)
+    prose = document.styles.add_style("正文内容", WD_STYLE_TYPE.PARAGRAPH)
+    prose.base_style = document.styles["Body Text"]
+    prose.base_style.paragraph_format.line_spacing = 1.25
+    document.add_paragraph("Prose after the title sheet.", style=prose)
+    document.add_paragraph("Second paragraph.", style=prose)
+    bib = document.styles.add_style("Bibliography", WD_STYLE_TYPE.PARAGRAPH)
+    bib.paragraph_format.line_spacing = 1.2
+    document.add_paragraph("A reference", style=bib)
+    convert_heading_fixture(document, tmp_path, rust_executable)
+    output = tmp_path / "converted"
+    run_papper(rust_executable, output, "build", "docx", "headings.md", "--no-mathtype", "-o", "rebuilt.docx")
+    rebuilt = Document(output / "rebuilt.docx")
+    title_p = next(p for p in rebuilt.paragraphs if p.text == "Research report")
+    assert title_p.runs[0].font.size == Pt(22)
+    assert title_p.alignment == WD_ALIGN_PARAGRAPH.CENTER
+    assert title_p.paragraph_format.space_before >= Pt(57)
+    assert [c.width for c in rebuilt.tables[0].columns] == [Pt(92), Pt(161)]
+    assert rebuilt.tables[0].cell(0, 1).text == "Example"
+    assert rebuilt.tables[0].style.name == "TableNoBorder"
+    first, second = (s._sectPr.find(qn("w:docGrid")) for s in rebuilt.sections)
+    assert first.get(qn("w:charSpace")) == "-2048" and first.get(qn("w:linePitch")) == "380"
+    assert second.get(qn("w:type")) == "default"
+    assert rebuilt.settings.element.find(f"{qn('w:compat')}/{qn('w:balanceSingleByteDoubleByteWidth')}") is not None
+    assert rebuilt.styles["Body Text"].paragraph_format.line_spacing == 1.25
+    assert rebuilt.styles["Bibliography"].paragraph_format.line_spacing == 1.2
+
+
+def test_convert_visio_with_shared_preview(
+    tmp_path: Path, rust_executable: Path, snapshot_update: bool,
+) -> None:
+    """Keep the editable package only on its owning picture, including after a media collision."""
+    document = Document()
+    preview = str(ROOT / "template/examples/images/single-figure-example.png")
+    picture = document.add_picture(preview, width=Pt(90))
+    rid = picture._inline.xpath(".//a:blip")[0].get(qn("r:embed"))
+    data = BytesIO()
+    with ZipFile(data, "w") as package:
+        package.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                         '<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/></Types>')
+        package.writestr("visio/document.xml", '<VisioDocument xmlns="http://schemas.microsoft.com/office/visio/2012/main"/>')
+    drawing = Part(PackURI("/word/embeddings/sketch.vsdx"), "application/vnd.ms-visio.drawing", data.getvalue())
+    oid = document.part.relate_to(drawing, RT.PACKAGE)
+    run = document.add_paragraph().add_run()
+    run._r.append(etree.fromstring(f"""
+        <w:object xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                  xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"
+                  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <v:shape id="diagram" style="width:90pt;height:45pt"><v:imagedata r:id="{rid}"/></v:shape>
+          <o:OLEObject Type="Embed" ProgID="Visio.Drawing.15" ShapeID="diagram" r:id="{oid}"/>
+        </w:object>"""))
+    output = tmp_path / "converted"
+    existing = output / "media/image1.vsdx"
+    existing.parent.mkdir(parents=True)
+    existing.write_bytes(b"previously edited drawing")
+    markdown = convert_heading_fixture(document, tmp_path, rust_executable)
+    assert existing.read_bytes() == b"previously edited drawing"
+    source, = existing.parent.glob("image1-*.vsdx")
+    assert source.read_bytes() == data.getvalue()
+    # The ZIP timestamps vary. Keep the actual Markdown syntax visible in the snapshot.
+    images = "\n".join(line for line in markdown.splitlines() if "](media/" in line)
+    assert_snapshot(
+        images.replace(source.name, "drawing.vsdx") + "\n",
+        ROOT / "tests/snapshot_cases_convert/page_layout/snapshots-content/visio.md",
+        update=snapshot_update,
+    )
+    run_papper(rust_executable, output, "build", "docx", "headings.md", "--no-mathtype", "-o", "out.docx")
+    result = Document(output / "out.docx")
+    assert len(result.inline_shapes) == 1
+    obj, = result.element.iter(qn("w:object"))
+    ole = obj.find("{urn:schemas-microsoft-com:office:office}OLEObject")
+    assert ole.get("ProgID") == "Visio.Drawing.15"
+    relation = result.part.rels[ole.get(qn("r:id"))]
+    assert relation.reltype == RT.PACKAGE and relation.target_part.blob == data.getvalue()
+    source.unlink()
+    run_papper(rust_executable, output, "build", "docx", "headings.md", "--no-mathtype", "-o", "fallback.docx")
+    assert len(Document(output / "fallback.docx").inline_shapes) == 2
 
 
 def render_heading_references(markdown: str):
@@ -778,7 +883,7 @@ def test_convert_layout_retains_comprehensive_import_contract(
 def test_convert_resolves_custom_styleref_per_section_and_keeps_fldsimple(
     tmp_path: Path, rust_executable: Path,
 ) -> None:
-    """Resolve shared non-Heading STYLEREF headers per section and retain w:fldSimple text."""
+    """Keep shared heading-derived STYLEREFs dynamic and preserve the other cached fields."""
     document = Document()
     style = document.styles.add_style("无编号章标题", WD_STYLE_TYPE.PARAGRAPH)
     style.base_style = document.styles["Heading 1"]
@@ -798,6 +903,9 @@ def test_convert_resolves_custom_styleref_per_section_and_keeps_fldsimple(
     third = document.add_section(WD_SECTION_START.NEW_PAGE)
     third.header.is_linked_to_previous = True
     document.add_paragraph("目 录", style)
+    document.add_section(WD_SECTION_START.NEW_PAGE)
+    document.add_heading("Outside the custom style", level=1)
+    document.add_paragraph("Appendix", style)
 
     source = tmp_path / "custom-headers.docx"
     document.save(source)
@@ -806,10 +914,17 @@ def test_convert_resolves_custom_styleref_per_section_and_keeps_fldsimple(
     markdown = (output / "custom-headers.md").read_text(encoding="utf-8")
     assert "(3-1)" in markdown
     header_yaml = yaml.safe_load(markdown[4:].split("\n---\n", 1)[0])
-    assert header_yaml["papperSettings"]["docxHeader"]["content"] == "**摘 要**"
-    section_lines = [line for line in markdown.splitlines() if line.startswith('[]{t="sectionBreak"')]
-    assert any('headerDefault="**Abstract**"' in line for line in section_lines)
-    assert any('headerDefault="**目 录**"' in line for line in section_lines)
+    assert "STYLEREF 1" in header_yaml["papperSettings"]["docxHeader"]["content"]
+    run_papper(rust_executable, output, "build", "docx", "custom-headers.md", "-o", "rebuilt.docx")
+    result = Document(output / "rebuilt.docx")
+    for section, title in zip(result.sections[:3], ("摘 要", "Abstract", "目 录"), strict=True):
+        header = section.header
+        assert header.paragraphs[0].text == title
+        assert [node.text for node in header._element.iter(qn("w:instrText"))] == [r"STYLEREF 1 \* MERGEFORMAT"]
+    # A numeric level would select the wrong heading when a second style shares that level.
+    ambiguous = result.sections[-1].header
+    assert ambiguous.paragraphs[0].text == "Appendix"
+    assert not list(ambiguous._element.iter(qn("w:instrText")))
 
 
 def test_convert_detects_uniformly_centered_heading_levels_and_rebuilds(

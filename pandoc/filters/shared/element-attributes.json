@@ -14,6 +14,7 @@
       "revision_columns": {"description": "标红指定列；从 1 开始计数，用逗号分隔；* 表示全部列并标红题注", "valueType": "string", "suggestions": ["2,3", "*"], "aliases": ["revision-columns"], "targets": ["docx", "html"], "docxMetadata": true},
       "alignment": {"description": "DOCX 表格在页面中的水平对齐", "valueType": "string", "values": ["left", "center", "right"], "targets": ["docx"], "docxMetadata": true},
       "autofit": {"description": "DOCX 表格列宽模式：fixed 固定列宽，content 按内容调整，window 按页面宽度调整", "valueType": "string", "values": ["fixed", "content", "window"], "targets": ["docx"], "docxMetadata": true},
+      "column_widths": {"description": "DOCX 表格按列指定固定宽度，用逗号分隔，每列一个正长度", "valueType": "string", "suggestions": ["3cm,6cm"], "aliases": ["column-widths"], "targets": ["docx"], "docxMetadata": true},
       "custom-style": {"description": "应用 reference.docx 中的 Word 表格样式；样式名须与参考文档一致，HTML 应用其中支持的表格外观", "valueType": "string", "targets": ["docx", "html"]},
       "custom-text-style": {"description": "应用到所有表格单元格段落的 Word 文本样式", "valueType": "string", "aliases": ["custom_text_style"], "targets": ["docx", "html"], "docxMetadata": true},
       "caption-en": {"description": "英文题注；显示在主题注之后并共享编号，主题注不限语言", "valueType": "string", "targets": ["docx", "html"]},
@@ -126,6 +127,9 @@
           "marginBottom": {"description": "本节正文下边距；省略时沿用前节", "valueType": "length"},
           "marginLeft": {"description": "本节正文左边距；省略时沿用前节", "valueType": "length"},
           "marginRight": {"description": "本节正文右边距；省略时沿用前节", "valueType": "length"},
+          "gridType": {"description": "本节 Word 文档网格，default 关闭网格", "valueType": "string", "values": ["default", "lines", "linesAndChars", "snapToChars"]},
+          "gridLinePitch": {"description": "网格行距，须为正长度", "valueType": "length", "suggestions": ["18pt"]},
+          "gridCharSpacing": {"description": "网格字符宽度的增量，可为负长度", "valueType": "length", "suggestions": ["-0.8pt"]},
           "lineNumbers": {"description": "本节行号模式：关闭、连续、每页重编、每节重编；省略时沿用前节", "valueType": "string", "values": ["false", "continuous", "restart-page", "restart-section"]},
           "headerAlignment": {"description": "本节新提供的各类页眉水平对齐，默认 center；必须提供任一页眉内容", "valueType": "string", "values": ["left", "center", "right"]},
           "footerAlignment": {"description": "本节新提供的各类页脚水平对齐，默认 center；必须提供任一页脚内容", "valueType": "string", "values": ["left", "center", "right"]}

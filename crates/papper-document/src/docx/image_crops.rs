@@ -27,6 +27,8 @@ struct CropRecord {
     title: String,
     #[serde(default)]
     scale: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    original: Option<[String; 2]>,
 }
 
 /// Prepare an isolated DOCX only when pictures need cropping or attribute recovery.
@@ -205,6 +207,7 @@ impl CropImporter {
                         crop,
                         title: props.attribute("title").unwrap_or("").into(),
                         scale: None,
+                        original: None,
                     };
                     let value = format!("{MARKER}{}", serde_json::to_string(&record)?);
                     edits.push(attribute_edit(props, &source, "title", &value));
@@ -446,6 +449,30 @@ pub(super) fn finalize(package: &mut Package, document: &mut Element) -> Result<
     Ok(changed)
 }
 
+/// Fit an imported panel into its percentage allocation without enlarging or distorting it.
+fn panel_size(drawing: &Element, dimensions: &[String; 2]) -> Option<[i64; 2]> {
+    let width = drawing
+        .child("wp:inline")?
+        .child("wp:extent")?
+        .attr("cx")?
+        .parse::<i64>()
+        .ok()?;
+    let [x, y] = dimensions.each_ref().map(|s| {
+        papper_core::style_values::parse_length(&serde_json::Value::String(s.clone()), "panel size")
+            .ok()
+            .map(|length| length.0)
+    });
+    let (x, y) = (x?, y?);
+    if x <= 0 || y <= 0 || width <= 0 {
+        return None;
+    }
+    let fitted = width.min(x);
+    Some([
+        fitted,
+        (y as f64 * fitted as f64 / x as f64).round().max(1.) as i64,
+    ])
+}
+
 /// Restore crop rectangles, image titles and visible aspect ratios on each individual drawing.
 fn finalize_tree(element: &mut Element) -> Result<bool> {
     let mut changed = false;
@@ -463,6 +490,10 @@ fn finalize_tree(element: &mut Element) -> Result<bool> {
             let record: CropRecord =
                 serde_json::from_str(&raw).context("Invalid image crop metadata")?;
             let [left, top, right, bottom] = record.crop;
+            let size = record
+                .original
+                .as_ref()
+                .and_then(|dims| panel_size(element, dims));
             ensure!(
                 i64::from(left) + i64::from(right) < 100_000
                     && i64::from(top) + i64::from(bottom) < 100_000,
@@ -480,7 +511,7 @@ fn finalize_tree(element: &mut Element) -> Result<bool> {
                         node.set("title", &record.title);
                     }
                 }
-                if node.name == "pic:blipFill" {
+                if node.name == "pic:blipFill" && record.crop != [0; 4] {
                     node.remove("a:srcRect");
                     let mut rectangle = Element::new("a:srcRect");
                     for (side, value) in ["l", "t", "r", "b"].iter().zip(record.crop) {
@@ -497,9 +528,13 @@ fn finalize_tree(element: &mut Element) -> Result<bool> {
                         .map_or(0, |index| index + 1);
                     node.children.insert(index, Node::Element(rectangle));
                 }
-                if let Some(scale) = record.scale
-                    && matches!(node.name.as_str(), "wp:extent" | "a:ext")
-                {
+                if !matches!(node.name.as_str(), "wp:extent" | "a:ext") {
+                    return;
+                }
+                if let Some([width, height]) = size {
+                    node.set("cx", width);
+                    node.set("cy", height);
+                } else if let Some(scale) = record.scale {
                     for (dimension, factor) in ["cx", "cy"].iter().zip(scale) {
                         if let Some(value) =
                             node.attr(dimension).and_then(|raw| raw.parse::<f64>().ok())

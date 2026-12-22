@@ -516,7 +516,7 @@ fn validate_field(name: &str, value: &Value) -> Result<Value> {
             parse_bool(value, name)
         }
         "tableAutofit" => Ok(json!(TableAutofit::from_value(value)?)),
-        "docxShowPageNumbers" => parse_bool(value, name),
+        "docxShowPageNumbers" | "docxBalanceCharacterWidths" => parse_bool(value, name),
         "docxFooter" | "docxHeader" => {
             let Some(fields) = value.as_object() else {
                 bail!("{name} must be a mapping or null")
@@ -913,6 +913,7 @@ impl PmtSettings {
             SettingField::DocxEmbedSvgImages => Some(self.fields.docx_embed_svg_images),
             SettingField::DocxConvertSvgToPng => Some(self.fields.docx_convert_svg_to_png),
             SettingField::DocxShowPageNumbers => self.fields.docx_show_page_numbers,
+            SettingField::DocxBalanceCharacterWidths => self.fields.docx_balance_character_widths,
             SettingField::DocxShowLineNumbers => match self.fields.docx_show_line_numbers {
                 LineNumberMode::Enabled(value) => Some(value),
                 LineNumberMode::Named(_) => None,

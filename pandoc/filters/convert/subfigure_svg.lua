@@ -96,6 +96,8 @@ end
 
 --- Collect the editable panel model and keep the source URL outside its metadata.
 local function panel(image, index)
+  -- Flattening this panel into an SVG would discard its editable Visio attachment.
+  if image.attributes.visio then return nil end
   local src = image.src:gsub('^%./', '')
   if pandoc.path.is_absolute(src) or src:match('^%a[%w+.-]*:') or src:sub(1,2)=='//' then return nil end
   local ext = src:lower():match('%.(%w+)$')

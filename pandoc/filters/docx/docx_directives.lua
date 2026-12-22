@@ -102,6 +102,8 @@ local function section(span)
     record['margin' .. side] = attrs['margin' .. side]
   end
   record.lineNumbers = attrs.lineNumbers
+  record.gridType, record.gridLinePitch, record.gridCharSpacing =
+    attrs.gridType, attrs.gridLinePitch, attrs.gridCharSpacing
   -- Convert uses a leading continuous break to configure the first section.
   -- There is no preceding body content to close, so avoid creating an empty section.
   record.initial = initial_section and section_count == 1

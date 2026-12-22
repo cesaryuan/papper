@@ -1,0 +1,74 @@
+-- Pair an embedded Visio package with the particular preview that owns it.
+-- Example: a Visio.Drawing.15 object becomes ![](media/a.emf){visio="media/a.vsdx"}.
+-- A normal picture can reuse that EMF, so matching by filename alone is unsafe.
+local xml = dofile(pandoc.path.join {pandoc.path.directory(PANDOC_SCRIPT_FILE), 'docx_layout_xml.lua'})
+local visio = {}
+
+--- Attach a marker only to a local VSDX with a visible inline preview.
+function visio.mark(body, entries, rels, resolve, marker)
+  if not entries['word/document.xml']:find('Visio.Drawing.15', 1, true) then return 0 end
+  local count = 0
+  xml.walk(body, function(paragraph)
+    if not xml.is(paragraph, 'p') then return end
+    for index = #paragraph.children, 1, -1 do
+      local run = paragraph.children[index]
+      local object = xml.is(run, 'r') and xml.child(run, 'object')
+      if object then
+        local ole, shape, image
+        xml.walk(object, function(node)
+          local name = node.name:match('[^:]+$')
+          if name == 'OLEObject' then ole = node end
+          if name == 'shape' then shape = node end
+          if name == 'imagedata' then image = node end
+        end)
+        if not ole or not shape or not image or xml.attr(ole,'Type') ~= 'Embed'
+          or xml.attr(ole,'ProgID') ~= 'Visio.Drawing.15' then goto continue end
+        local rel, preview = rels[xml.attr(ole,'id')], rels[xml.attr(image,'id')]
+        if not rel or not preview or rel.attrs.TargetMode == 'External' or preview.attrs.TargetMode == 'External'
+          or not rel.attrs.Type:match('/package$') or not preview.attrs.Type:match('/image$') then goto continue end
+        local path = resolve('word/document.xml', rel.attrs.Target)
+        if not path:lower():match('^word/embeddings/[^/]+%.vsdx$') or not entries[path] then goto continue end
+        local style = xml.attr(shape,'style') or ''
+        local token = marker({visio=path, width=style:match('width:%s*([%d%.]+pt)'),
+          height=style:match('height:%s*([%d%.]+pt)')})
+        -- The DOCX reader ignores sibling text inside an object run.
+        table.insert(paragraph.children, index, xml.word(run, 'r', {xml.word(run, 't', {token})}))
+        count = count + 1
+      end
+      ::continue::
+    end
+  end)
+  return count
+end
+
+--- Keep VSDX bytes in the media bag for the same staged, collision-safe export as pictures.
+function visio.restore(doc, records, entries)
+  return doc:walk({Inlines=function(inlines)
+    local changed = false
+    for index = #inlines, 1, -1 do
+      local tag, image = inlines[index], inlines[index + 1]
+      if tag.t == 'Span' and tag.classes:includes('papper-visio-source') and records[tag.identifier] then
+        local info = records[tag.identifier]
+        if image and image.t == 'Image' then
+          local stem = pandoc.path.split_extension(pandoc.path.filename(image.src))
+          local path, bytes = 'media/' .. stem .. '.vsdx', entries[info.visio]
+          local _, other = pandoc.mediabag.lookup(path)
+          if other and other ~= bytes then path = 'media/' .. stem .. '-' .. pandoc.utils.sha1(bytes) .. '.vsdx' end
+          pandoc.mediabag.insert(path, 'application/vnd.ms-visio.drawing', bytes)
+          image.attributes.visio = path
+          if info.width and info.height then
+            image.attributes.width, image.attributes.height = info.width, info.height
+          end
+          inlines[index + 1] = image
+        else
+          io.stderr:write('[convert] Missing inline preview for ', info.visio, '\n')
+        end
+        inlines:remove(index)
+        changed = true
+      end
+    end
+    if changed then return inlines end
+  end})
+end
+
+return visio

@@ -13,6 +13,9 @@ local heading_refs = dofile(pandoc.path.join {directory, 'heading_refs.lua'})
 local borders = dofile(pandoc.path.join {directory, 'docx_layout_borders.lua'})
 local outline = dofile(pandoc.path.join {directory, 'docx_layout_outline.lua'})
 local toc = dofile(pandoc.path.join {directory, 'docx_layout_toc.lua'})
+local visio = dofile(pandoc.path.join {directory, 'docx_layout_visio.lua'})
+local cover = dofile(pandoc.path.join {directory, 'docx_layout_cover.lua'})
+local spacing = dofile(pandoc.path.join {directory, 'docx_layout_spacing.lua'})
 local R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 
 --- Resolve internal package targets relative to their source part.
@@ -59,16 +62,23 @@ local function styles_from(source)
     end
   end
   result.defaults = xml.child(xml.child(xml.child(root, 'docDefaults'), 'pPrDefault'), 'pPr')
+  result.run_defaults = xml.child(xml.child(xml.child(root, 'docDefaults'), 'rPrDefault'), 'rPr')
   return result
 end
 
---- Index non-empty paragraph text per section by style name/ID for non-Heading STYLEREF fallback.
-local function collect_section_style_texts(body, sections, styles)
+--- Index visible titles and keep a custom heading reference dynamic only when its level is unique.
+local function collect_section_style_texts(body, sections, styles, heading_level, document)
   local current_last = {}
   local section_styles = {}
   local section_index = 1
+  local headings = {}
+  for _, block in ipairs(document.blocks) do
+    if block.t == 'Header' then
+      headings[block.level .. ':' .. pandoc.utils.stringify(block.content):gsub('%s+', '')] = true
+    end
+  end
   for i = 1, #sections do
-    section_styles[i] = {own={}, inherited={}}
+    section_styles[i] = {own={}, inherited={}, levels={}, counts={}}
   end
   for index, node in ipairs(body.children) do
     while section_index < #sections and index > sections[section_index].ending do
@@ -80,8 +90,18 @@ local function collect_section_style_texts(body, sections, styles)
       if style_id then
         local text = xml.text(node):match('^%s*(.-)%s*$')
         if text ~= '' then
-          local own = section_styles[section_index].own
+          local section = section_styles[section_index]
+          local own = section.own
           local id_key = style_id:lower()
+          local level = heading_level(node, styles)
+          if level then
+            section.counts[level] = (section.counts[level] or 0) + 1
+            if headings[level .. ':' .. text:gsub('%s+', '')] then
+              section.levels[id_key] = level
+              if styles.names[style_id] then section.levels[styles.names[style_id]:lower()] = level end
+              if level == 1 then section.title = text end
+            end
+          end
           if not own[id_key] then own[id_key] = text end
           current_last[id_key] = text
           local style_name = styles.names[style_id]
@@ -176,6 +196,19 @@ local function collect_sections(body, rels, entries)
         differentFirstPage=tostring(xml.enabled(xml.child(props, 'titlePg'))),
         format=number and xml.attr(number, 'fmt') or 'decimal'}
       local margins, lines = xml.child(props, 'pgMar'), xml.child(props, 'lnNumType')
+      local grid = xml.child(props, 'docGrid')
+      local mode = grid and xml.attr(grid, 'type') or 'default'
+      local previous = result[#result]
+      if mode ~= 'default' and ({lines=true, linesAndChars=true, snapToChars=true})[mode] then
+        record.gridType = mode
+        local pitch = tonumber(xml.attr(grid, 'linePitch') or '')
+        local spacing = tonumber(xml.attr(grid, 'charSpace') or '0')
+        if pitch and pitch > 0 then record.gridLinePitch = tostring(pitch / 20) .. 'pt' end
+        if spacing then record.gridCharSpacing = ('%.5fpt'):format(spacing / 4096) end
+      elseif previous and previous.gridType and previous.gridType ~= 'default' then
+        -- Word often disables the cover grid at the first chapter by omitting its type.
+        record.gridType = 'default'
+      end
       record.margins = {}
       for _, side in ipairs({'top', 'bottom', 'left', 'right'}) do
         local value = margins and tonumber(xml.attr(margins, side))
@@ -194,7 +227,6 @@ local function collect_sections(body, rels, entries)
         if w and l and r and w > l + r then record.figureWidth = (w - l - r) / 20 end
       end
       record.pageStart = number and xml.attr(number, 'start') or nil
-      local previous = result[#result]
       record.pageFormat = fields.page_format(record.format, previous and previous.format)
       for _, story in ipairs({'header', 'footer'}) do
         record.refs[story] = {}
@@ -342,6 +374,10 @@ local function recover_markers(document, prefix, records)
         -- Keep the proof of a Word SEQ on its digits, including inside a layout table.
         result:insert(pandoc.Span({pandoc.Str(record.result)},
           pandoc.Attr('', {'papper-word-seq'}, {kind=record.sequence})))
+      elseif record and record.cover then
+        result:insert(pandoc.Span({}, pandoc.Attr(token, {'papper-cover-format'})))
+      elseif record and record.visio then
+        result:insert(pandoc.Span({}, pandoc.Attr(token, {'papper-visio-source'})))
       elseif record and record.inline then
         result:insert(pandoc.RawInline('markdown', record.inline))
       elseif record and record.link then
@@ -396,9 +432,12 @@ function Pandoc(document)
     sections[1].figureWidth = nil
   end
   local styles = styles_from(entries['word/styles.xml'])
-  local section_styles = collect_section_style_texts(body, sections, styles)
+  local visio_count = visio.mark(body, entries, rels, resolve, marker)
+  local section_styles = collect_section_style_texts(body, sections, styles, heading_level, document)
   import_page_settings(document.meta, sections)
   import_heading_alignments(document.meta, body, styles)
+  spacing.import(document.meta, body, styles)
+  local covers = cover.mark(body, sections, styles, property, heading_level, insert_marker, marker)
   local numbered = outline.import(document.meta, body, entries['word/numbering.xml'], function(paragraph, name)
     return property(paragraph, name, styles)
   end)
@@ -425,6 +464,14 @@ function Pandoc(document)
     return marker({inline=fragment})
   end
   local settings = entries['word/settings.xml'] and xml.parse(entries['word/settings.xml'])
+  local balance = xml.child(xml.child(settings, 'compat'), 'balanceSingleByteDoubleByteWidth')
+  for _, section in ipairs(sections) do
+    -- Do not impose East Asian compatibility defaults on a standalone equation or prose import.
+    if balance and (section.gridType == 'linesAndChars' or section.gridType == 'snapToChars') then
+      document.meta.papperSettings.docxBalanceCharacterWidths = xml.enabled(balance)
+      break
+    end
+  end
   local even = settings and xml.enabled(xml.child(settings, 'evenAndOddHeaders')) or false
   local manifest = {records=records, sections=sections, stories={}, globals={}}
   local appended, inherited, cache, style_targets = {}, {header={}, footer={}}, {}, {}
@@ -442,8 +489,11 @@ function Pandoc(document)
   --- Build a stable cache suffix for the resolved non-Heading STYLEREF values in a section.
   local function style_signature(section_index, targets)
     local parts = {}
+    local section = section_styles[section_index]
     for _, key in ipairs(targets) do
-      parts[#parts + 1] = key .. '=' .. (resolve_section_style(section_index, key) or '')
+      local level = section.levels[key]
+      local mapped = level and section.counts[level] == 1 and level or ''
+      parts[#parts + 1] = key .. ':' .. mapped .. '=' .. (resolve_section_style(section_index, key) or '')
     end
     return table.concat(parts, '\0')
   end
@@ -489,7 +539,8 @@ function Pandoc(document)
       if not command or command:upper() ~= 'STYLEREF' then return end
       local target, switches = argument:match('^"([^"]+)"(.*)$')
       if not target then target, switches = argument:match('^(%S+)(.*)$') end
-      local level = target and (target:match('^[1-9]$') or target:lower():match('^heading%s+([1-9])$'))
+      local level = target and (target:match('^[1-9]$') or target:lower():match('^heading%s+([1-9])$')
+        or target:match('^标题%s*([1-9])$'))
       local needs_number = switches and switches:match('\\[nrwNRW]%f[%W]')
       if level and (not needs_number or numbered) then
         -- A numeric style identifier resolves in Word regardless of its display language.
@@ -506,6 +557,16 @@ function Pandoc(document)
         end
         -- Shared headers only cache one section's snapshot in XML; prefer the active section's heading.
         resolved = resolve_section_style(section_index, key) or record.result
+        local section = section_styles[section_index]
+        local mapped = section.levels[key]
+        -- A heading-derived style can disappear on rebuild while the actual heading survives.
+        -- Never broaden a custom search to all headings if it would select another title.
+        if mapped and section.counts[mapped] == 1 and not needs_number
+          and not switches:match('\\%a') then
+          record.instruction = 'STYLEREF ' .. mapped .. switches
+          record.result = resolved
+          return
+        end
       end
       -- Convert does not import arbitrary Word styles, so their STYLEREF targets
       -- would disappear on rebuild and Word would replace the cached title with an error.
@@ -542,6 +603,18 @@ function Pandoc(document)
   local previous_first = false
   local effective = {header={}, footer={}}
   for index, section in ipairs(sections) do
+    -- A fixed even header can silently show the previous title after pagination changes.
+    local prior = section_styles[index - 1]
+    local current = section_styles[index]
+    local part = inherited.header.even
+    if even and part and not section.refs.header.even and prior and prior.title and current.title then
+      local text = xml.text(xml.parse(entries[part])):gsub('%s+', '')
+      if not entries[part]:match('instrText') and not entries[part]:match('fldSimple')
+        and text == prior.title:gsub('%s+', '') and text ~= current.title:gsub('%s+', '') then
+        io.stderr:write(('[convert] Section %d (%s) inherits fixed even-page header "%s"; review after pagination\n')
+          :format(index, current.title, text))
+      end
+    end
     for _, kind in ipairs({'header', 'footer'}) do
       local refs = section.refs[kind]
       for variant, part in pairs(refs) do inherited[kind][variant] = part end
@@ -614,8 +687,8 @@ function Pandoc(document)
   end
   local first = sections[1]
   manifest.initial = had_story or #sections > 1 or first.pageStart ~= nil or first.pageFormat ~= nil
-    or first.differentFirstPage == 'true'
-  local has_layout = manifest.initial or serial > #references + border_count + refs_count + sequence_count
+    or first.differentFirstPage == 'true' or first.gridType == 'linesAndChars' or first.gridType == 'snapToChars'
+  local has_layout = manifest.initial or serial > #references + border_count + refs_count + sequence_count + visio_count
   -- Directory-only imports must not override the manuscript's default page stories.
   local before_toc = serial
   rewritten = toc.mark(rewritten, function(record) return marker_paragraph(body, marker(record)) end)
@@ -651,6 +724,8 @@ function Pandoc(document)
   -- into the AST after the reader has extracted its normal metadata instead.
   if initial_token then parsed.blocks:insert(1, pandoc.Para {pandoc.Str(initial_token)}) end
   parsed = recover_markers(parsed, prefix, records)
+  if visio_count > 0 then parsed = visio.restore(parsed, records, entries) end
+  if covers then parsed = cover.restore(parsed, records) end
   if has_toc then parsed.blocks = toc.restore(parsed.blocks, records) end
   if has_layout then parsed.meta['papper-convert-layout'] = pandoc.MetaString(pandoc.json.encode(manifest)) end
   return parsed

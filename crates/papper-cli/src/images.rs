@@ -29,6 +29,7 @@ pub(crate) fn filter_environment(
             "PMT_SVG_TO_PNG_CONVERT_ALL".into(),
             Some(fields.docx_convert_svg_to_png.to_string()),
         ),
+        ("PMT_IMAGE_BASE_DIRS".into(), Some(roots.clone())),
         ("PMT_SVG_EMBED_BASE_DIRS".into(), Some(roots.clone())),
         ("PMT_SVG_TO_PNG_BASE_DIRS".into(), Some(roots)),
         ("PMT_SVG_EMBED_DIR".into(), Some(display_path(embedded_dir))),

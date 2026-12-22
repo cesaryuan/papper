@@ -20,6 +20,13 @@ converted/
 
 Only images still needed by the Markdown are saved. MathType recovery does not require a MathType installation.
 
+For an embedded `Visio.Drawing.15` object in the body, keep both the preview
+and the accompanying VSDX. For example, `![](media/layout.emf){visio="media/layout.vsdx"}`
+embeds the editable package when building DOCX. Other formats and builds with
+an unavailable drawing use the preview. Refresh the preview separately after
+changing the VSDX. Linked objects, legacy VSD files, and cropped previews
+do not round-trip as editable drawings.
+
 Word headings without automatic numbering get `.unnumbered`, so rebuilding the
 Markdown keeps headings such as an abstract unnumbered even when section
 numbering is enabled. Convert preserves heading anchors and any numbering typed
@@ -158,6 +165,12 @@ Import recognizes common manuscript layouts:
 
 English caption prefixes are case-insensitive and allow a trailing period. Caption text and supported formatting are retained. Figure grid widths become percentages; original dimensions remain available in `original-width` and `original-height` attributes.
 
+DOCX uses both original dimensions to avoid enlarging imported panels beyond
+their source size. A smaller column scales the panel down proportionally.
+Remove both attributes to allow enlargement to the full column width.
+Multi-row DOCX figures can break between rows while keeping each image
+with its panel captions. Check rows that are taller than a printable page.
+
 For a bilingual subfigure table, put the English subcaption after the Chinese
 one, for example `(a) 基线` followed by `(a) Baseline`. Panel letters may be omitted
 when both captions share the image's cell or appear in consecutive caption rows
@@ -277,6 +290,19 @@ When Han characters account for at least 60% of the letters and numbers in the b
 Supported manual page breaks, section breaks, page-number fields, headers, and footers can also be recovered. When every non-empty heading at a given outline level is centered (either via its style or direct paragraph alignment), import records `alignment: center` for that heading style (`标题 N` in Chinese documents, `Heading N` otherwise) under `papperSettings.docxStyle`. See the [manuscript guide](manuscript-syntax.md#importing-word-documents) for supported options and examples. Word recalculates dynamic fields when updated; import does not calculate page numbers.
 
 Navigation links and table-of-contents bookmarks are cleaned up while retaining their visible text and page numbers.
+
+Leading title sheets separated by section breaks can retain large centered
+titles, fonts, estimated gaps from blank lines, and fixed widths on simple
+borderless tables. Inspect the `sectionBreak` grid settings and the
+`docxBalanceCharacterWidths` option if a title wraps differently. Complex
+tables and floating objects may still need manual layout.
+
+Convert records line spacing from recognized body and bibliography styles.
+Repeated captioned tables can also supply spacing for figures, captions, and
+table text. Rebuild and update fields in Word before comparing pagination.
+A unique custom heading per section can supply a dynamic `STYLEREF` header.
+Ambiguous custom references keep readable text. When a section inherits the
+previous title as a fixed even-page header, check `headerEven` after pagination.
 
 ## Review before rebuilding
 

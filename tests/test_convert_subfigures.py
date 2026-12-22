@@ -506,6 +506,7 @@ def test_trailing_short_grid_stays_subfiggrid_and_wider_later_row_falls_back_to_
     row1_extents = [int(ext.attrib["cx"]) for ext in rows[0].findall(".//wp:extent", w_ns)]
     row2_extents = [int(ext.attrib["cx"]) for ext in rows[1].findall(".//wp:extent", w_ns)]
     assert len(row1_extents) == 2 and len(row2_extents) == 1
+    assert row1_extents == pytest.approx([Inches(2), Inches(2)], rel=0.001)
     assert row2_extents[0] == pytest.approx(row1_extents[0], rel=0.01)
 
     # Also verify HTML output pads the trailing row with an empty <td> and normalizes image width.

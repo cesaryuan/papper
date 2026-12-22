@@ -32,17 +32,15 @@ function Pandoc(document)
   if not destination then return nil end
   export_bibliography(document)
   local renamed = {}
-  document = document:walk({ Image = function(image)
-    local source = image.src:gsub('\\', '/'):gsub('^%./', '')
-    if not source:match('^media/') then return nil end
-    if renamed[source] then
-      image.src = renamed[source]
-      return image
-    end
+  --- Resolve both picture and editable drawing paths before publishing either file.
+  local function published_path(path)
+    local source = path:gsub('\\', '/'):gsub('^%./', '')
+    if not source:match('^media/') then return path end
+    if renamed[source] then return renamed[source] end
     local mime, bytes = pandoc.mediabag.lookup(source)
-    if not bytes then return nil end
+    if not bytes then return path end
     local existing = resource.read(pandoc.path.join {destination, source})
-    if not existing or existing == bytes then return nil end
+    if not existing or existing == bytes then return path end
     local stem, extension = pandoc.path.split_extension(source)
     local base = stem .. '-' .. pandoc.utils.sha1(bytes)
     local candidate, suffix = base .. extension, 1
@@ -56,8 +54,12 @@ function Pandoc(document)
     end
     pandoc.mediabag.insert(candidate, mime, bytes)
     renamed[source] = candidate
-    image.src = candidate
     resource.warn('Preserved existing media; imported ' .. source .. ' as ' .. candidate)
+    return candidate
+  end
+  document = document:walk({ Image = function(image)
+    image.src = published_path(image.src)
+    if image.attributes.visio then image.attributes.visio = published_path(image.attributes.visio) end
     return image
   end })
   for source in pairs(renamed) do pandoc.mediabag.delete(source) end

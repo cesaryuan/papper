@@ -97,6 +97,7 @@ pub enum SettingField {
     CitationNumberRangeDelimiter,
     DocxShowLineNumbers,
     DocxShowPageNumbers,
+    DocxBalanceCharacterWidths,
     DocxFooter,
     DocxHeader,
     DocxPageMargins,
@@ -107,7 +108,7 @@ pub enum SettingField {
 
 impl SettingField {
     /// Enumerate owned settings without treating arbitrary Pandoc metadata as fields.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Mathtype,
         Self::MathtypeConversionMethod,
         Self::MathtypeSvgBackend,
@@ -122,6 +123,7 @@ impl SettingField {
         Self::CitationNumberRangeDelimiter,
         Self::DocxShowLineNumbers,
         Self::DocxShowPageNumbers,
+        Self::DocxBalanceCharacterWidths,
         Self::DocxFooter,
         Self::DocxHeader,
         Self::DocxPageMargins,
@@ -152,6 +154,7 @@ impl SettingField {
             Self::CitationNumberRangeDelimiter => "citationNumberRangeDelimiter",
             Self::DocxShowLineNumbers => "docxShowLineNumbers",
             Self::DocxShowPageNumbers => "docxShowPageNumbers",
+            Self::DocxBalanceCharacterWidths => "docxBalanceCharacterWidths",
             Self::DocxFooter => "docxFooter",
             Self::DocxHeader => "docxHeader",
             Self::DocxPageMargins => "docxPageMargins",
@@ -424,6 +427,7 @@ pub struct SettingsValues {
     pub citation_number_range_delimiter: Option<String>,
     pub docx_show_line_numbers: LineNumberMode,
     pub docx_show_page_numbers: Option<bool>,
+    pub docx_balance_character_widths: Option<bool>,
     pub docx_footer: Option<DocxFooter>,
     pub docx_header: Option<DocxFooter>,
     pub docx_page_margins: Option<BTreeMap<String, LengthInput>>,
@@ -450,6 +454,7 @@ impl Default for SettingsValues {
             citation_number_range_delimiter: None,
             docx_show_line_numbers: LineNumberMode::Named("continuous".into()),
             docx_show_page_numbers: None,
+            docx_balance_character_widths: None,
             docx_footer: None,
             docx_header: None,
             docx_page_margins: None,
@@ -483,6 +488,7 @@ impl SettingsValues {
             SettingField::CitationNumberRangeDelimiter => assign!(citation_number_range_delimiter),
             SettingField::DocxShowLineNumbers => assign!(docx_show_line_numbers),
             SettingField::DocxShowPageNumbers => assign!(docx_show_page_numbers),
+            SettingField::DocxBalanceCharacterWidths => assign!(docx_balance_character_widths),
             SettingField::DocxFooter => assign!(docx_footer),
             SettingField::DocxHeader => assign!(docx_header),
             SettingField::DocxPageMargins => assign!(docx_page_margins),
@@ -512,6 +518,7 @@ impl SettingsValues {
             }
             SettingField::DocxShowLineNumbers => json!(self.docx_show_line_numbers),
             SettingField::DocxShowPageNumbers => json!(self.docx_show_page_numbers),
+            SettingField::DocxBalanceCharacterWidths => json!(self.docx_balance_character_widths),
             SettingField::DocxFooter => json!(self.docx_footer),
             SettingField::DocxHeader => json!(self.docx_header),
             SettingField::DocxPageMargins => json!(self.docx_page_margins),

@@ -5,6 +5,7 @@
 mod backend;
 mod fonts;
 
+use super::ole::{self, content_type_override, relationship};
 use super::package::Package;
 use super::xml::{Element, Node};
 use anyhow::{Context, Result, bail, ensure};
@@ -352,23 +353,6 @@ fn edit(
     element.name == "w:p" && removed_marker && element.elements().all(|child| child.name == "w:pPr")
 }
 
-/// Append a package relationship using the parent's namespace qualification.
-fn relationship(root: &mut Element, id: &str, kind: &str, target: &str) {
-    let name = root
-        .name
-        .rsplit_once(':')
-        .map(|(prefix, _)| format!("{prefix}:Relationship"))
-        .unwrap_or("Relationship".into());
-    root.push(Element::with_attrs(
-        &name,
-        &[
-            ("Id", id),
-            ("Type", &format!("{R}/{kind}")),
-            ("Target", target),
-        ],
-    ));
-}
-
 /// Resolve newly generated binary parts without changing unrelated content declarations.
 fn content_type(root: &mut Element, extension: &str, content: &str) {
     if let Some(item) = root.elements_mut().find(|element| {
@@ -392,25 +376,6 @@ fn content_type(root: &mut Element, extension: &str, content: &str) {
             &[("Extension", extension), ("ContentType", content)],
         )),
     );
-}
-
-/// Add a part-specific Override when an existing Default extension belongs to another type.
-fn content_type_override(root: &mut Element, part_name: &str, content: &str) {
-    if let Some(item) = root.elements_mut().find(|element| {
-        element.name.ends_with("Override") && element.attr("PartName") == Some(part_name)
-    }) {
-        item.set("ContentType", content);
-        return;
-    }
-    let name = root
-        .name
-        .rsplit_once(':')
-        .map(|(prefix, _)| format!("{prefix}:Override"))
-        .unwrap_or("Override".into());
-    root.push(Element::with_attrs(
-        &name,
-        &[("PartName", part_name), ("ContentType", content)],
-    ));
 }
 
 /// Remove unconverted MTLATEX hidden markers from footnote/endnote parts so they never leak.
@@ -475,92 +440,14 @@ fn object_run(
             .unwrap_or(-((height * 10.0 / 15.85).round_ties_even() as i64).max(1));
         run.word("w:rPr").word("w:position").set("w:val", position);
     }
-    let mut object = Element::with_attrs("w:object", &[("w14:anchorId", "5FA61A83")]);
-    object.set(
-        "w:dxaOrig",
-        ((width * 20.0).round_ties_even() as i64).max(1),
-    );
-    object.set(
-        "w:dyaOrig",
-        ((height * 20.0).round_ties_even() as i64).max(1),
-    );
-    let mut shape_type = Element::with_attrs(
-        "v:shapetype",
-        &[
-            ("id", "_x0000_t75"),
-            ("coordsize", "21600,21600"),
-            ("o:spt", "75"),
-            ("o:preferrelative", "t"),
-            ("path", "m@4@5l@4@11@9@11@9@5xe"),
-            ("filled", "f"),
-            ("stroked", "f"),
-        ],
-    );
-    shape_type.push(Element::with_attrs("v:stroke", &[("joinstyle", "miter")]));
-    let mut formulas = Element::new("v:formulas");
-    for formula in [
-        "if lineDrawn pixelLineWidth 0",
-        "sum @0 1 0",
-        "sum 0 0 @1",
-        "prod @2 1 2",
-        "prod @3 21600 pixelWidth",
-        "prod @3 21600 pixelHeight",
-        "sum @0 0 1",
-        "prod @6 1 2",
-        "prod @7 21600 pixelWidth",
-        "sum @8 21600 0",
-        "prod @7 21600 pixelHeight",
-        "sum @10 21600 0",
-    ] {
-        formulas.push(Element::with_attrs("v:f", &[("eqn", formula)]));
-    }
-    shape_type.push(formulas);
-    shape_type.push(Element::with_attrs(
-        "v:path",
-        &[
-            ("o:extrusionok", "f"),
-            ("gradientshapeok", "t"),
-            ("o:connecttype", "rect"),
-        ],
+    run.push(ole::object(
+        "Equation.DSMT4",
+        image_rid,
+        ole_rid,
+        &shape_id,
+        &format!("_{}", 1841932809 + index),
+        (width, height),
+        "",
     ));
-    shape_type.push(Element::with_attrs(
-        "o:lock",
-        &[("v:ext", "edit"), ("aspectratio", "t")],
-    ));
-    object.push(shape_type);
-    let point = |value: f64| {
-        format!("{value:.2}")
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_owned()
-            + "pt"
-    };
-    let style = format!("width:{};height:{}", point(width), point(height));
-    let mut shape = Element::with_attrs(
-        "v:shape",
-        &[
-            ("id", &shape_id),
-            ("type", "#_x0000_t75"),
-            ("style", &style),
-            ("o:ole", ""),
-        ],
-    );
-    shape.push(Element::with_attrs(
-        "v:imagedata",
-        &[("r:id", image_rid), ("o:title", "")],
-    ));
-    object.push(shape);
-    object.push(Element::with_attrs(
-        "o:OLEObject",
-        &[
-            ("Type", "Embed"),
-            ("ProgID", "Equation.DSMT4"),
-            ("ShapeID", &shape_id),
-            ("DrawAspect", "Content"),
-            ("ObjectID", &format!("_{}", 1841932809 + index)),
-            ("r:id", ole_rid),
-        ],
-    ));
-    run.push(object);
     Ok(run)
 }
