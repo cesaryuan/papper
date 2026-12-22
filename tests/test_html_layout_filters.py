@@ -1,23 +1,24 @@
-from pathlib import Path
 import shutil
 import subprocess
 
 import pytest
 from lxml import html as html_parser
 
+from native_support import ROOT, native_pandoc_executable
+
 
 def _render_html(markdown: str) -> str:
     """Render Markdown through the repository HTML defaults and filters."""
-    pandoc = shutil.which("pandoc")
+    # The bundled engine pairs Pandoc and crossref. Separate installations can disagree on the JSON API.
+    pandoc = native_pandoc_executable() or shutil.which("pandoc")
     if pandoc is None:
         pytest.skip("pandoc is not installed")
 
-    repo_root = Path(__file__).resolve().parents[1]
     result = subprocess.run(
         [
-            pandoc,
+            str(pandoc),
             "--defaults",
-            str(repo_root / "pandoc" / "pandoc-html.yml"),
+            str(ROOT / "pandoc" / "pandoc-html.yml"),
             "-f",
             "markdown",
             "-t",
