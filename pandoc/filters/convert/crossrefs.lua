@@ -178,6 +178,39 @@ local function label_table(block)
   return block, id
 end
 
+local prefixes = {
+  fig={'图', '图表', '%f[%a]fig%.?', '%f[%a]figure%.?'},
+  tbl={'表', '%f[%a]tbl%.?', '%f[%a]table%.?'},
+  eq={'式', '%f[%a]eq%.?', '%f[%a]equation%.?'},
+}
+
+--- Keep authored wrappers. In 式[(4‑6)](#_Ref...), Word supplied only the parenthesized number.
+local function reference_text(kind, id, link, before, after)
+  local shown = pandoc.utils.stringify(link.content):match('^%s*(.-)%s*$')
+  local bare = '[-@' .. kind .. ':' .. id .. ']'
+  if kind == 'eq' then
+    -- A REF may own both parentheses, or only the digits between two runs.
+    local label = shown
+    for _, prefix in ipairs({'公式', '式', 'equation%.?', 'eq%.?'}) do
+      local index = shown:lower():match('^' .. prefix .. '%s*()')
+      if index then label = shown:sub(index); break end
+    end
+    if numbers.equation(label) then
+      local prefix = shown:sub(1, #shown - #label)
+      local wrapped = label:sub(1, 3) == '（' and '（' .. bare .. '）' or '(' .. bare .. ')'
+      return pandoc.RawInline('markdown', prefix .. wrapped)
+    end
+    if before:match('%(%s*$') and after:match('^%s*%)')
+      or before:match('（%s*$') and after:match('^%s*）') then
+      return pandoc.RawInline('markdown', bare)
+    end
+  end
+  for _, prefix in ipairs(prefixes[kind]) do
+    if before:lower():match(prefix .. '%s*$') then return pandoc.RawInline('markdown', bare) end
+  end
+  return pandoc.RawInline('markdown', '[@' .. kind .. ':' .. id .. ']')
+end
+
 --- Apply figure, table and equation labels before changing their inbound links.
 function Pandoc(doc)
   local targets, blocks = {}, {}
@@ -261,14 +294,22 @@ function Pandoc(doc)
     io.stderr:write('[crossrefs] labeled ' .. table_count .. ' table(s)\n')
   end
   return doc:walk({
-    Link = function(link)
-      local id = link.target:match('^#(_Ref[%w_]+)$') or link.target:match('^#fig:(_Ref[%w_]+)$')
-      if id and targets[id] then
-        -- Keep brackets literal so the exported Markdown uses citation syntax
-        -- consistently, including references touching surrounding Chinese text.
-        return pandoc.RawInline('markdown', '[@' .. targets[id] .. ':' .. id .. ']')
+    Inlines = function(inlines)
+      local changed = false
+      for index, link in ipairs(inlines) do
+        if link.t == 'Link' then
+          local id = link.target:match('^#(_Ref[%w_]+)$') or link.target:match('^#fig:(_Ref[%w_]+)$')
+          if id and targets[id] then
+            local left, right = index - 1, index + 1
+            while inlines[left] and inlines[left].t == 'Space' do left = left - 1 end
+            while inlines[right] and inlines[right].t == 'Space' do right = right + 1 end
+            inlines[index] = reference_text(targets[id], id, link,
+              pandoc.utils.stringify(inlines[left] or ''), pandoc.utils.stringify(inlines[right] or ''))
+            changed = true
+          end
+        end
       end
-      return nil
+      if changed then return inlines end
     end,
     Image = function(image)
       -- Pandoc can prefix extracted media paths with ./ in the output directory.

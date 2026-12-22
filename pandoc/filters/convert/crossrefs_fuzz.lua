@@ -1,5 +1,6 @@
--- Scan for typed figure/table/equation references after crossrefs.lua and only
--- apply the resulting plan with `papper convert input.docx --fuzzy-crossrefs`.
+-- Recover numbered Word targets after crossrefs.lua. Only infer typed targets
+-- and prose references with --fuzzy-crossrefs. A SEQ or a Word caption bookmark
+-- already confirms a target, e.g. 图 {SEQ 图} 桥梁 -> 桥梁 + original-number="图 1".
 -- Word authors sometimes type
 -- "如图1-14所示" instead of inserting a bookmark-linked cross-reference.
 -- Three passes collect numbered captions, assign/reuse IDs for unique targets,
@@ -54,6 +55,7 @@ local caption_text = dofile(pandoc.path.join {pandoc.path.directory(PANDOC_SCRIP
 local prefixes = {
   { kind = 'fig', pattern = 'figure%.?', english = true },
   { kind = 'fig', pattern = 'fig%.?', english = true },
+  { kind = 'fig', pattern = '图表' },
   { kind = 'fig', pattern = '图' },
   { kind = 'tbl', pattern = 'table%.?', english = true },
   { kind = 'tbl', pattern = 'tbl%.?', english = true },
@@ -68,6 +70,22 @@ local containers = {
   Emph = true, Strong = true, Underline = true, Strikeout = true,
   Superscript = true, Subscript = true, SmallCaps = true, Span = true,
 }
+
+--- Match the actual digits, so a SEQ later in a typed caption cannot confirm its prefix.
+local function sequence_at(inlines, kind, ending)
+  for _, item in ipairs(inlines) do
+    local length = #pandoc.utils.stringify(item)
+    if ending <= length then
+      if item.t == 'Span' and item.classes:includes('papper-word-seq') then
+        return ending == length and item.attributes.kind == kind
+      end
+      return item.content and (containers[item.t] or item.t == 'Para' or item.t == 'Plain')
+        and sequence_at(item.content, kind, ending) or false
+    end
+    ending = ending - length
+  end
+  return false
+end
 
 --- Allow another label in the same explicit reference list, without crossing prose.
 local function reference_connector(text)
@@ -120,7 +138,7 @@ end
 --- Read only a standalone equation definition, retaining an existing eq: ID.
 local function equation_target(block)
   if block.t ~= 'Para' and block.t ~= 'Plain' then return nil end
-  local math, suffix = nil, {}
+  local math, suffix, sequence = nil, {}, false
   for _, inline in ipairs(block.content) do
     if inline.t == 'Math' then
       if math then return nil end
@@ -129,8 +147,13 @@ local function equation_target(block)
       if math then suffix[#suffix + 1] = ' ' end
     elseif math and inline.t == 'RawInline' and inline.format == 'markdown' then
       suffix[#suffix + 1] = inline.text
-    elseif math and (inline.t == 'Str' or inline.t == 'Strong' or inline.t == 'Emph') then
-      suffix[#suffix + 1] = pandoc.utils.stringify(inline)
+    elseif math and (inline.t == 'Str' or inline.t == 'Strong' or inline.t == 'Emph'
+      or (inline.t == 'Span' and inline.classes:includes('papper-word-seq'))) then
+      local text = pandoc.utils.stringify(inline)
+      -- The last numeric part of (2‑6) must carry the equation counter.
+      local last = text:match('.*()%d')
+      if last then sequence = sequence_at({inline}, 'eq', last) end
+      suffix[#suffix + 1] = text
     elseif inline.t ~= 'Span' or #inline.content ~= 0 or not inline.identifier:match('^_Ref') then
       return nil
     end
@@ -157,18 +180,23 @@ local function equation_target(block)
   end
   if not number then return nil end
   return { kind = 'eq', number = number, original = original, text = math.text,
-    already_numbered = already_numbered }, {
+    already_numbered = already_numbered, confirmed = sequence or already_numbered }, {
     t = 'Equation', identifier = identifier or '', math = math,
   }
 end
 
 --- Recognize a numbered caption only when the label starts its visible text.
-local function caption_label(caption)
+local function caption_label(caption, owner)
   local text = pandoc.utils.stringify(caption)
   local label = next_label(text, 1)
   if label and text:sub(1, label.first - 1):match('^%s*$') then
     label.original = text:sub(label.first, label.last)
-    label.cut = label.last + #(text:sub(label.last + 1):match('^%s*'))
+    label.confirmed = owner.identifier:match('^%a+:_Ref[%w_]+$') ~= nil
+      or sequence_at(caption, label.kind, label.last)
+    -- Word's caption punctuation belongs to the number, e.g. Figure 2. Title.
+    local tail = text:sub(label.last + 1)
+    local separator = label.confirmed and (tail:match('^：%s*') or tail:match('^[.:]%s*'))
+    label.cut = label.last + #(separator or tail:match('^%s*'))
     label.text = text
     label.caption_after = text:sub(label.cut + 1)
     return label
@@ -249,12 +277,12 @@ end
 local function target_for(block)
   if block.t == 'Div' and block.identifier:match('^fig:') then
     local caption = block.content[#block.content]
-    local label = caption and caption_label({ caption })
+    local label = caption and caption_label({ caption }, block)
     if label and label.kind == 'fig' then return label, block end
     return nil
   end
   if block.t == 'Table' then
-    local label = caption_label(block.caption.long)
+    local label = caption_label(block.caption.long, block)
     if label and label.kind == 'tbl' then return label, block end
     return nil
   end
@@ -263,11 +291,11 @@ local function target_for(block)
   local image = sole_image(block)
   if not image then return nil end
   local caption = block.t == 'Figure' and block.caption.long or image.caption
-  local label = caption_label(caption)
-  if not label or label.kind ~= 'fig' then return nil end
   -- A Figure may own the ID itself, or its image may carry an earlier label.
   local owner = block.t == 'Figure' and (block.identifier ~= '' or image.identifier == '')
     and block or image
+  local label = caption_label(caption, owner)
+  if not label or label.kind ~= 'fig' then return nil end
   return label, owner
 end
 
@@ -318,8 +346,8 @@ local function inline_text(inline)
   -- An existing cross-reference remains opaque but can carry a reference cue
   -- to a following typed label: "see [@fig:known] and Table 2".
   if inline.t == 'RawInline' and inline.format == 'markdown'
-    and (inline.text:match('^%[@fig:[^%s%]]+%]$') or inline.text:match('^%[@tbl:[^%s%]]+%]$')
-      or inline.text:match('^%[@eq:[^%s%]]+%]$')) then
+    and (inline.text:match('^%[%-?@fig:[^%s%]]+%]$') or inline.text:match('^%[%-?@tbl:[^%s%]]+%]$')
+      or inline.text:match('^%[%-?@eq:[^%s%]]+%]$')) then
     return '\1'
   end
   if inline.t == 'Cite' then
@@ -452,7 +480,8 @@ local function exclude_targets(ordered)
         end
       end
       if matches then
-        target.status, target.action = 'excluded', nil
+        target.status = 'excluded'
+        if not target.confirmed then target.action = nil end
         matched = true
       end
     end
@@ -499,6 +528,7 @@ function Pandoc(doc)
     local target = targets[key]
     if not target then
       target = { key = key, definitions = pandoc.List(),
+        confirmed = label.confirmed,
         action = label.kind ~= 'eq' and 'move-caption-number'
           or (not label.already_numbered and 'number-equation' or nil) }
       targets[key] = target
@@ -514,7 +544,7 @@ function Pandoc(doc)
       target.status, target.action = 'ambiguous', nil
       stats.ambiguous_targets = stats.ambiguous_targets + 1
     elseif not existing then
-      local base = kind .. ':fuzz-' .. number
+      local base = kind .. (target.confirmed and ':' or ':fuzz-') .. number
       local id, suffix = base, 2
       while used[id] do id, suffix = base .. '-' .. suffix, suffix + 1 end
       used[id], target.id, target.status = 1, id, 'available'
@@ -524,14 +554,28 @@ function Pandoc(doc)
       target.status, target.action = 'id-conflict', nil
     end
   end
+  -- Check saved sequence numbers before stripping them. Word may have stale cached results.
+  local previous = {}
+  for _, target in ipairs(ordered) do
+    if target.confirmed and target.status == 'available' then
+      local group, index = target.key:match('^(.-)(%d+)$')
+      local last = previous[group]
+      if last and tonumber(index) ~= last + 1 then
+        io.stderr:write(('[convert] Nonconsecutive Word numbering: %s%d followed by %s; builds renumber these targets\n')
+          :format(group, last, target.key))
+      end
+      previous[group] = tonumber(index)
+    end
+  end
   -- Allocate IDs before excluding anything so proposed IDs match on the next run.
   exclude_targets(ordered)
   for _, target in ipairs(ordered) do
-    if target.action then stats.target_changes = stats.target_changes + 1 end
+    if target.action and not target.confirmed then stats.target_changes = stats.target_changes + 1 end
     if target.status == 'excluded' then stats.excluded_targets = stats.excluded_targets + 1 end
   end
   --- Inspect paragraph text once; captions and headings do not supply reference phrases.
   local function prose_filter(location)
+    --- Keep matches inside a paragraph separate from the surrounding table.
     local function visit(block)
       return scan_prose(block, targets, report, apply, location), false
     end
@@ -548,22 +592,24 @@ function Pandoc(doc)
     }
   end
   doc = doc:walk(prose_filter())
-  if apply then
-    doc = walk_targets(doc, function(block)
-      local label, owner = target_for(block)
-      local target = label and targets[label.kind .. ':' .. label.number]
-      if not target or not target.action then return nil end
-      -- Existing targets with no inferred edit remain available, even when we use them in new references.
-      target.status = 'applied'
-      if owner.t == 'Equation' then
-        block.content = { pandoc.Math('DisplayMath', owner.math.text),
-          pandoc.RawInline('markdown', ' {#' .. target.id .. '}') }
-        return block
-      end
-      if owner.identifier == '' then owner.identifier = target.id end
-      return preserve_caption_number(block, owner, label)
-    end)
-  end
+  doc = walk_targets(doc, function(block)
+    local label, owner = target_for(block)
+    local target = label and targets[label.kind .. ':' .. label.number]
+    if not target or not target.action or (not apply and not target.confirmed) then return nil end
+    -- Exclusions suppress inferred references but cannot undo confirmed Word targets.
+    if target.status ~= 'excluded' then target.status = target.confirmed and 'recovered' or 'applied' end
+    if owner.t == 'Equation' then
+      block.content = { pandoc.Math('DisplayMath', owner.math.text),
+        pandoc.RawInline('markdown', ' {#' .. target.id .. '}') }
+      return block
+    end
+    if owner.identifier == '' then owner.identifier = target.id end
+    return preserve_caption_number(block, owner, label)
+  end)
+  -- Unsupported layouts and ambiguous captions retain their visible field results.
+  doc = doc:walk({Span=function(span)
+    if span.classes:includes('papper-word-seq') then return span.content end
+  end})
   if report_path then
     local file = assert(io.open(report_path, 'wb'))
     assert(file:write(pandoc.json.encode(report)))

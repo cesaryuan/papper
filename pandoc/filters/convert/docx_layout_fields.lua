@@ -13,6 +13,21 @@ local formats = {
 local attributes = dofile(pandoc.path.join {directory, '../shared/element_attributes.lua'})
 local catalog = attributes.load(pandoc.path.join {directory, '../shared/element-attributes.json'})
 local section_formats = attributes.page_formats(catalog)
+local sequence_kinds = {
+  ['图']='fig', ['图表']='fig', figure='fig', fig='fig',
+  ['表']='tbl', ['表格']='tbl', table='tbl', tbl='tbl',
+  ['公式']='eq', ['式']='eq', equation='eq', eq='eq',
+}
+
+--- Identify a visible decimal counter. Hidden and repeated results don't define new targets.
+function fields.sequence(record)
+  if record.parent or not record.result:match('^%d+$') then return nil end
+  local command, name, options = record.instruction:match('^%s*(%a+)%s+"?([^"%s]+)"?(.*)$')
+  if command and command:upper() == 'SEQ' and not options:lower():match('\\[ch]%f[%W]') then
+    local kind = sequence_kinds[name:lower():gsub('%.$', '')]
+    if kind then return {sequence=kind, result=record.result} end
+  end
+end
 
 --- Word defaults an omitted section format to decimal, while Papper carries formats forward.
 function fields.page_format(format, previous)
@@ -60,11 +75,23 @@ end
 --- Replace supported fields while retaining surrounding Word runs and typography.
 function fields.prepare(root, all_fields, marker, recover_ref, recover_style_ref)
   local stack, unwrapped = {}, false
-  --- Preserve numbered heading REF semantics before Pandoc reads the cached text.
+  --- Preserve Word counters and heading references before Pandoc reads the cached text.
   local function replacement(record)
     local reference = (recover_ref and recover_ref(record)) or (recover_style_ref and recover_style_ref(record))
+    if type(reference) == 'table' and reference.sequence then
+      -- A _Ref bookmark can wrap the cached digits inside SEQ. Mark only
+      -- those text nodes so Pandoc can still see the original bookmark range.
+      local token = marker(reference)
+      for index, text in ipairs(record.runs) do text.children = {index == 1 and token or ''} end
+      return nil
+    end
     if reference then return reference end
     return fragment(record, all_fields)
+  end
+  --- Capture each visible result run once, including numbers split across formatting changes.
+  local function append_text(record, node)
+    record.result = record.result .. xml.decode(table.concat(node.children))
+    record.runs[#record.runs + 1] = node
   end
   -- Field instructions may span several runs. Identify the complete field
   -- before editing its cached result; malformed/unclosed fields remain intact.
@@ -72,7 +99,10 @@ function fields.prepare(root, all_fields, marker, recover_ref, recover_style_ref
     node._layout_owner = stack[#stack]
     if xml.is(node, 'fldSimple') then
       local instruction = xml.attr(node, 'instr') or ''
-      local record = {instruction=instruction, result=xml.text(node)}
+      local record = {instruction=instruction, result='', parent=stack[#stack], runs={}}
+      xml.walk(node, function(child)
+        if xml.is(child, 't') then append_text(record, child) end
+      end)
       node._layout_fragment = replacement(record)
       if not node._layout_fragment then
         -- Pandoc's DOCX reader ignores w:fldSimple (except HYPERLINK), losing
@@ -90,7 +120,7 @@ function fields.prepare(root, all_fields, marker, recover_ref, recover_style_ref
     if xml.is(node, 'fldChar') then
       local kind = xml.attr(node, 'fldCharType')
       if kind == 'begin' then
-        local record = {instruction='', result='', parent=stack[#stack]}
+        local record = {instruction='', result='', parent=stack[#stack], runs={}}
         stack[#stack + 1], node._layout_begin = record, record
       elseif kind == 'separate' and stack[#stack] then
         stack[#stack].separated = true
@@ -102,7 +132,7 @@ function fields.prepare(root, all_fields, marker, recover_ref, recover_style_ref
       stack[#stack].instruction = stack[#stack].instruction .. xml.decode(table.concat(node.children))
     elseif xml.is(node, 't') then
       for _, record in ipairs(stack) do
-        if record.separated then record.result = record.result .. xml.decode(table.concat(node.children)) end
+        if record.separated then append_text(record, node) end
       end
     end
     for _, child in ipairs(node.children) do if type(child) == 'table' then scan(child) end end

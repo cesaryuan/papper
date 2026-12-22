@@ -14,8 +14,9 @@
 -- full-width （a） markers, ordered-list (a) markers and captionless panels work.
 -- A Chinese (a) row followed by an English (a) row becomes one bilingual panel;
 -- 图2‑3 and Fig. 2‑3 become the primary and translated captions of the same group.
--- The same overall caption pair also identifies a standalone picture. With
--- --svg, a merged (a) caption below two pictures stays centered across both.
+-- The same overall caption pair also identifies a standalone picture. A merged
+-- (a) caption below two pictures belongs to the pair. Export each such row as
+-- one panel in a pageable grid, or center its title inside the full --svg.
 -- Pipes stranded inside cells by a previous Markdown export are treated as
 -- separators; this cannot reconstruct image syntax already damaged by that export.
 -- Standalone image/(a) caption/image/(b) caption/overall caption sequences work too.
@@ -239,7 +240,7 @@ end
 
 --- Resolve one differing letter when adjacent caption rows align with the image columns.
 local function align_panel_translations(panels, texts, columns, previous_row)
-  if not svg_output or #panels < 2 then return false end
+  if #panels < 2 then return false end
   local seen_primary, seen_english, conflict = {}, {}, nil
   for index, panel in ipairs(panels) do
     if not panel.caption or panel.english or not panel.column or panel.column ~= columns[index]
@@ -402,7 +403,10 @@ local function make_group(rows, caption, original_id, english)
     return pandoc.Para({image})
   end
   local grid_cols = #rows[1]
-  local irregular = false
+  local shared = 0
+  for _, row in ipairs(rows) do if row.shared then shared = shared + 1 end end
+  -- Shared titles must stay over their own columns even in a mixed layout.
+  local irregular = shared > 0 and shared < #rows
   for _, row in ipairs(rows) do
     if #row > grid_cols then
       irregular = true
@@ -416,7 +420,8 @@ local function make_group(rows, caption, original_id, english)
     end
     if irregular then break end
   end
-  local defer_to_svg = svg_output or (svg_irregular and irregular)
+  local row_svgs = shared == #rows and not svg_output
+  local defer_to_svg = svg_output or (svg_irregular and irregular and not row_svgs)
   if irregular and not svg_irregular then
     local flat = {}
     for _, row in ipairs(rows) do for _, panel in ipairs(row) do flat[#flat + 1] = { panel } end end
@@ -476,7 +481,7 @@ local function make_group(rows, caption, original_id, english)
           image.attributes['original-' .. dimension] = image.attributes[dimension]
         end
       end
-      image.attributes.width = string.format('%.6g%%', (defer_to_svg and panel.cell_percent) or (100 / grid_cols))
+      image.attributes.width = string.format('%.6g%%', ((defer_to_svg or row_svgs) and panel.cell_percent) or (100 / grid_cols))
       if defer_to_svg and column == 1 and row.occupied_columns then
         image.attributes['papper-convert-row-columns'] = row.occupied_columns .. '/' .. row.total_columns
       end
@@ -490,6 +495,7 @@ local function make_group(rows, caption, original_id, english)
   groups = groups + 1
   if not defer_to_svg then regular_groups = regular_groups + 1 end
   local div = pandoc.Div(blocks, pandoc.Attr(parent))
+  if row_svgs then div.attributes['papper-convert-row-svgs'] = '1' end
   if translation then div.attributes['caption-en'] = translation end
   if label_conflict then
     io.stderr:write('[detect-subfigures] ' .. parent .. ': kept differing panel letters in their original languages\n')
@@ -577,7 +583,7 @@ local function table_group(element, following)
       if #texts == 1 and caption_number(texts[1], merged) then
         candidates[#candidates + 1] = {inlines=texts[1], merged=merged, row=row_index}
         pending = nil
-      elseif svg_output and pending and pending == rows[#rows] and #pending > 1
+      elseif svg_irregular and pending and pending == rows[#rows] and #pending > 1
         and #texts == 1 and merged then
         local first = pending[1]
         if pending.shared then

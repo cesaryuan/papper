@@ -109,6 +109,10 @@ local function normalize_body_inlines(inlines)
   for index, inline in ipairs(inlines) do
     if inline.t == "Str" then
       inline.text = normalize_section_reference(inline.text)
+    elseif inline.t == "Link" and inline.target:match("^#sec:")
+        and pandoc.utils.stringify(inline.content):match("^%d+[%d%-]*%-%d+$") then
+      -- Suppressed prefixes such as [-@sec:case]节 still refer to dotted outline numbers.
+      normalize_section_number_inline(inline)
     elseif inline.t == "Link" or inline.t == "Span" or inline.t == "Emph" or inline.t == "Strong" then
       inline.content = normalize_body_inlines(inline.content)
     end

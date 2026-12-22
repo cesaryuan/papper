@@ -289,8 +289,8 @@ local function artwork(rows, width)
     width/72,model.height/72,width,model.height,xml(json(model,0)):gsub('\n','\n    '),table.concat(groups,'\n'))
 end
 
---- Replace only image rows followed by one overall caption, never ordinary layout Divs.
-local function convert(div, width)
+--- Check every panel before publishing any SVG, so unsupported groups remain editable.
+local function collect_rows(div, row_svgs)
   if not div.identifier:match('^fig:.+') or #div.content<2 then return nil end
   local caption=div.content[#div.content]
   if caption.t~='Para' and caption.t~='Plain' then return nil end
@@ -301,7 +301,13 @@ local function convert(div, width)
     for _, inline in ipairs(block.content) do
       if inline.t=='Image' then
         count=count+1
-        local entry=panel(inline,count)
+        local image=inline
+        if row_svgs then
+          -- The editable row title stays in Markdown, so its formatting need not fit SVG text.
+          image=inline:clone()
+          image.caption, image.attributes.label, image.attributes['caption-en'] = {}, nil, nil
+        end
+        local entry=panel(image,count)
         if not entry then return nil end
         if inline.attributes['papper-convert-shared-row']=='title' then row.shared=true end
         if #row == 0 then
@@ -315,9 +321,12 @@ local function convert(div, width)
     rows[#rows+1]=row
   end
   if count<2 then return nil end
-  local svg=artwork(rows,width)
-  if not svg then return nil end
-  local base='subfigure-'..div.identifier:sub(5):gsub('[<>:"/\\|?*%c]', '-')
+  return rows
+end
+
+--- Stage a composition and its converted TIFF assets alongside the source images.
+local function publish(id, svg, rows)
+  local base='subfigure-'..id:sub(5):gsub('[<>:"/\\|?*%c]', '-')
   local filename='media/'..base..'.svg'
   assert(not filenames[filename:lower()] and not pandoc.mediabag.lookup(filename),
     'Conflicting subfigure filename: '..filename)
@@ -328,9 +337,43 @@ local function convert(div, width)
     if entry.variant then
       pandoc.mediabag.insert(entry.variant.filename, 'image/png', entry.variant.png)
     end
-    if entry.child~='' then children[entry.child]={id=div.identifier,label=entry.model.label} end
+    if entry.child~='' and entry.child~=id then children[entry.child]={id=id,label=entry.model.label} end
   end end
-  local image=pandoc.Image(caption.content, filename, '', div.attr)
+  return filename
+end
+
+--- Compose only the pictures under each merged title. Keep (a) Bridge A as
+--- a native panel caption so a page can break before (b) Bridge B.
+local function compose_rows(div, rows, width)
+  local staged = {}
+  for index, row in ipairs(rows) do
+    local first = div.content[index].content[1]
+    if not row.shared or first.t ~= 'Image' then return nil end
+    row.shared = false
+    local svg = artwork({row}, width)
+    if not svg then return nil end
+    staged[index] = {svg=svg, first=first}
+  end
+  for index, item in ipairs(staged) do
+    local first = item.first
+    local filename = publish(first.identifier, item.svg, {rows[index]})
+    local image = pandoc.Image(first.caption, filename, '', pandoc.Attr(first.identifier))
+    image.attributes.width, image.attributes.label = '100%', first.attributes.label
+    image.attributes['caption-en'] = first.attributes['caption-en']
+    div.content[index] = pandoc.Para{image}
+  end
+  return div
+end
+
+--- Replace only image rows followed by one overall caption, never ordinary layout Divs.
+local function convert(div, width, row_svgs)
+  local rows = collect_rows(div, row_svgs)
+  if not rows then return nil end
+  if row_svgs then return compose_rows(div, rows, width) end
+  local svg = artwork(rows, width)
+  if not svg then return nil end
+  local filename = publish(div.identifier, svg, rows)
+  local image=pandoc.Image(div.content[#div.content].content, filename, '', div.attr)
   image.attributes.width=string.format('%.6gin',width/72)
   return pandoc.Para{image}
 end
@@ -345,11 +388,13 @@ function Pandoc(doc)
   local remaining = false
   doc=doc:walk({Div=function(div)
     local uneven=div.attributes['papper-convert-uneven-rows']
+    local row_svgs=div.attributes['papper-convert-row-svgs']
+    div.attributes['papper-convert-row-svgs']=nil
     div.attributes['papper-convert-uneven-rows']=nil
-    if irregular_only and not uneven then
+    if irregular_only and not uneven and not row_svgs then
       return div
     end
-    local image = convert(div,width)
+    local image = convert(div,width,row_svgs)
     if not image and div.identifier:match('^fig:') then
       remaining = true
       resource.warn('Keeping crossref layout for '..div.identifier..': unsupported figure contents')
@@ -386,9 +431,11 @@ function Pandoc(doc)
   if remaining and doc.meta.subfigGrid == nil then doc.meta.subfigGrid=pandoc.MetaBool(true) end
   return doc:walk({
     RawInline=function(raw)
-      local target=raw.format=='markdown' and children[raw.text:match('^%[@([^%]]+)%]$')]
+      if raw.format~='markdown' then return nil end
+      local prefix,id=raw.text:match('^%[(%-?)@([^%]]+)%]$')
+      local target=children[id]
       if not target then return nil end
-      local parent = pandoc.RawInline('markdown','[@'..target.id..']')
+      local parent = pandoc.RawInline('markdown','['..prefix..'@'..target.id..']')
       if target.label == '' then return parent end
       return {parent,pandoc.Space(),pandoc.Str('('..target.label..')')}
     end,

@@ -338,6 +338,10 @@ local function recover_markers(document, prefix, records)
         if record.before ~= '' then result:insert(pandoc.Str(record.before)) end
         result:insert(pandoc.RawInline('markdown', '[-@' .. record.secId .. ']'))
         if record.after ~= '' then result:insert(pandoc.Str(record.after)) end
+      elseif record and record.sequence then
+        -- Keep the proof of a Word SEQ on its digits, including inside a layout table.
+        result:insert(pandoc.Span({pandoc.Str(record.result)},
+          pandoc.Attr('', {'papper-word-seq'}, {kind=record.sequence})))
       elseif record and record.inline then
         result:insert(pandoc.RawInline('markdown', record.inline))
       elseif record and record.link then
@@ -402,14 +406,19 @@ function Pandoc(document)
   local heading_bookmarks = heading_refs.bookmarks(body, function(paragraph)
     return heading_level(paragraph, styles)
   end)
-  --- Select Word fields that refer to a heading's number in the main document.
+  local sequence_count = 0
+  --- Retain decimal sequence results separately from typed numbers, e.g. 图 2‑{SEQ 图}.
   local function recover_reference(record)
-    return heading_refs.reference(record, heading_bookmarks)
+    return (document.meta['papper-fuzzy-crossrefs'] and fields.sequence(record))
+      or heading_refs.reference(record, heading_bookmarks)
   end
 
-  --- Allocate markers for both page fields and numbered heading references.
+  --- Only page fields contribute to the layout manifest.
   local function body_field_marker(fragment)
-    if type(fragment) == 'table' then
+    if type(fragment) == 'table' and fragment.sequence then
+      sequence_count = sequence_count + 1
+      return marker(fragment)
+    elseif type(fragment) == 'table' then
       references[#references + 1] = fragment
       return marker(fragment)
     end
@@ -606,7 +615,7 @@ function Pandoc(document)
   local first = sections[1]
   manifest.initial = had_story or #sections > 1 or first.pageStart ~= nil or first.pageFormat ~= nil
     or first.differentFirstPage == 'true'
-  local has_layout = manifest.initial or serial > #references + border_count + refs_count
+  local has_layout = manifest.initial or serial > #references + border_count + refs_count + sequence_count
   -- Directory-only imports must not override the manuscript's default page stories.
   local before_toc = serial
   rewritten = toc.mark(rewritten, function(record) return marker_paragraph(body, marker(record)) end)

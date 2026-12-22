@@ -29,11 +29,11 @@ $$\sqrt{b^2-4ac}$$ {#eq:_Ref241620691}
 
 对公式的引用 [@eq:_Ref241620691]
 
-![图表 2 打我的](media/image4.png){#fig:_Ref241621754 width="1.3854in" height="0.46875in"}
+![打我的](media/image4.png){#fig:_Ref241621754 width="1.3854in" height="0.46875in" original-number="图表 2"}
 
 对题注的引用[@fig:_Ref241621754]
 
-![Figure 1 打我的d打我的](media/image5.png){#fig:_Ref241623370 width="1.8438in" height="0.59375in"}
+![打我的d打我的](media/image5.png){#fig:_Ref241623370 width="1.8438in" height="0.59375in" original-number="Figure 1"}
 
 对题注的引用[@fig:_Ref241623370]
 
@@ -120,9 +120,9 @@ Ordinary table bookmark stays a link: [Table 1](#_RefConvertOrdinaryTable)
 
 # Figures and references {#figures-and-references .unnumbered}
 
-![Figure 3. Caption bookmark with 中文.](media/image4.png){#fig:_RefConvertCaption width="1in" height="0.33835in"}
+![Caption bookmark with 中文.](media/image4.png){#fig:_RefConvertCaption width="1in" height="0.33835in" original-number="Figure 3"}
 
-![Figure 4. Preceding bookmark.](media/image4.png){#fig:_RefConvertPreceding width="1in" height="0.33835in"}
+![Preceding bookmark.](media/image4.png){#fig:_RefConvertPreceding width="1in" height="0.33835in" original-number="Figure 4"}
 
 An ordinary picture has no caption:
 

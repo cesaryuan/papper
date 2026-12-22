@@ -24,7 +24,7 @@ papperSettings:
 
 A plain text reference to an anchored picture: see Fig. 2.
 
-![Fig. 2 Mixed anchored and typed references](media/image1.png){#fig:_RefMixed width="1in" height="0.58333in"}
+![Mixed anchored and typed references](media/image1.png){#fig:_RefMixed width="1in" height="0.58333in" original-number="Fig. 2"}
 
 [@fig:_RefMixed]
 

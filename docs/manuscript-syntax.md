@@ -988,8 +988,10 @@ LaTeX output does not support `caption-en`.
 For a subfigure group, put `caption-en` on the group's `fig:` container for the
 English total caption and on each panel image for its English panel caption.
 Either can be supplied independently. The total caption uses `Fig.` and the
-group's number; English panel captions use `(a)`, `(b)`, etc., matching the main
-panel's letter without adding another figure number:
+group's number. English panel captions normally repeat the main panel's letter.
+If a translation starts with a letter in parentheses followed by a space, such
+as `caption-en="(c) Mutation"`, that letter appears once and stays fixed even
+when the main panel is labeled `(d)`. Omit the letter to keep both in sync.
 
 ```markdown
 :::: {#fig:model-comparison caption-en="Comparison of baseline and proposed models"}
@@ -1811,14 +1813,19 @@ the manuscript as `caption-en`.
 Text drawn into the source pictures stays part of the pictures.
 
 This also preserves both captions on a standalone picture in a one-column
-layout table. With `--svg`, a merged bilingual panel caption spanning a row of
-pictures stays centered below that row as editable text. If one of two adjacent
-full-width overall captions is missing its Word numbering field, import uses the
-other caption's complete chapter and figure number when any remaining digits
-agree. When the pictures and both caption rows align by column, `--svg` can
-keep a single differing English panel letter as editable text alongside the
-Chinese panel label. TIFF subfigures use PNG copies in the SVG. Ambiguous
-layouts remain tables for review.
+layout table. If one of two adjacent full-width overall captions lacks its
+Word number, import uses the other caption's complete chapter and figure
+number when any remaining digits agree. When the pictures and both caption
+rows align by column, import can keep one differing English letter per row.
+For example, `(d) 突变` and `(c) Mutation` keep their respective letters.
+Ambiguous layouts remain tables for review.
+
+When each row of pictures shares a merged panel caption, the default export
+creates one SVG per row and keeps the titles in Markdown. A group with nine
+such rows becomes nine full-width panels in a `subfigGrid`. Word can break
+the group across pages between rows. Use `--svg` to combine the entire group
+and its panel captions in one editable SVG. Check that the whole image fits
+on one page. TIFF subfigures use PNG copies in the SVG.
 
 In the SVG output, subcaptions in the same row start on a common baseline
 below the tallest picture, even if their pictures have different heights.
@@ -1875,21 +1882,34 @@ the corresponding citation style when it can be obtained.
 Word cross-references to numbered headings become section references such as
 `[-@sec:methods]`. The reference displays the current section number on each
 build. For example, `See section 2.1` can become `See section [-@sec:methods]`.
-Convert preserves surrounding text such as `第` and `章`. This applies to Word
+Convert preserves surrounding text such as `第` and `章`. In Chinese manuscripts,
+`[-@sec:methods]节` can display `5.4.2节` and retain a numeric Word reference
+when `docxNativeCrossref: true` is enabled. This applies to Word
 fields that display a complete decimal section number. References that show
 only a local number or the heading text retain their displayed wording. Typed
 section numbers and table-of-contents page numbers retain their original values.
 
-An independent formula with a confirmed Word bookmark and a numeric equation
-label becomes a display equation such as `$$x=y$$ {#eq:_Ref123}`. The original
-number, such as `(4‑6)` or `（4‑6）`, is removed so the build can assign the
-equation number. Descriptive labels are retained. A matching bookmark link
-becomes `[@eq:_Ref123]`, which remains resolvable in later builds.
-Without a bookmark, formulas recovered from equation layout tables keep their
-original labels by default. The terminal output lists detected figure, table
-and equation numbers, possible plain-text references such as `如式 (4‑8) 所示`,
-and proposed changes. Rerun with `--fuzzy-crossrefs` to apply the changes.
-This also prints the report, with actual edits marked `applied` for review.
+Convert automatically recovers unique numbered figures, tables and standalone
+equations identified by a Word sequence field (`SEQ`) or a recognized bookmark.
+It reuses the bookmark ID when available. For example, a Word caption
+`图 2‑3 桥梁` with a sequence field and no bookmark can become
+`![桥梁](media/bridge.png){#fig:2-3 original-number="图 2‑3"}`. The source
+caption number remains available for review in `original-number`. Builds
+number the figure once, according to its position in the manuscript.
+
+A standalone formula with a numeric label such as `(4‑6)` or `（4‑6）` can
+become `$$x=y$$ {#eq:_Ref123}` or `$$x=y$$ {#eq:4-6}`. This keeps unreferenced
+equations in the numbering sequence. Descriptive labels stay in the text.
+For a reference such as `式(4‑6)`, `式([-@eq:_Ref123])` keeps the existing
+prefix and parentheses while the citation supplies the number. Review any
+warning about gaps in saved Word numbers. Builds assign consecutive numbers
+even when the original sequence skipped a number.
+
+Manually typed labels without a confirming field or bookmark and plain-text
+references such as `如式 (4‑8) 所示` stay unchanged by default. The terminal
+report marks automatic numbering changes as `recovered`. Review the proposed
+edits and rerun with `--fuzzy-crossrefs` to apply them. The report marks
+inferred changes made during that run as `applied`.
 If an edit looks wrong, rerun on the original DOCX and repeat
 `--fuzzy-crossrefs-exclude <key-or-id>` to skip each target and any inferred
 references to it:
@@ -1898,8 +1918,8 @@ references to it:
 papper convert existing-paper.docx -o converted --fuzzy-crossrefs --fuzzy-crossrefs-exclude eq:4-8
 ```
 
-Exclusions affect only inferred edits. Confirmed Word bookmark links are
-still converted. An exclusion that matches no candidate stops conversion
+Exclusions affect only inferred edits. Confirmed Word numbers and bookmark
+links are still converted. An exclusion that matches no candidate stops conversion
 before it writes output.
 Ordinary inline formulas and formulas embedded in prose keep their original
 context. Unrecognized equation previews remain images.

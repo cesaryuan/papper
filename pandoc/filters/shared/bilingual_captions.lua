@@ -203,16 +203,20 @@ local function render(doc)
     local number = pandoc.Inlines { pandoc.Str(numbers[1]) }
     if native then number = { pandoc.Span(number, pandoc.Attr('', { mirror_class })) } end
     local english = pandoc.Inlines {}
-    if panels[element.identifier] then
-      english:insert(pandoc.Str('('))
-      english:extend(number)
-      english:insert(pandoc.Str(')'))
-    else
+    -- A Word grid may explicitly use (d) 突变 and (c) Mutation. The imported
+    -- translation already carries the differing letter, so don't prepend (d).
+    local explicit = panels[element.identifier]
+      and pandoc.utils.stringify(stored.translation):match('^%([A-Za-z]%)%s+')
+    if not panels[element.identifier] then
       english:insert(pandoc.Str(kind == 'fig' and 'Fig.' or 'Table'))
       english:insert(pandoc.Space())
       english:extend(number)
+    elseif not explicit then
+      english:insert(pandoc.Str('('))
+      english:extend(number)
+      english:insert(pandoc.Str(')'))
     end
-    english:insert(pandoc.Space())
+    if not explicit then english:insert(pandoc.Space()) end
     english:extend(stored.translation)
     element.caption.long = {
       caption_block(primary, kind, false), caption_block(english, kind, true),

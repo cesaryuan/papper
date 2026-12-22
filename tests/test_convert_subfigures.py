@@ -193,7 +193,8 @@ def test_convert_shared_row_titles_and_single_figure(
     )
     assert result.returncode == 0, result.stderr
     manuscript = (output / "thesis-layout.md").read_text(encoding="utf-8")
-    assert "![图 2‑1 方法流程图](media/" in manuscript and "#fig:_Ref123456" in manuscript
+    assert "![方法流程图](media/" in manuscript and "#fig:_Ref123456" in manuscript
+    assert 'original-number="图 2‑1"' in manuscript
     assert "See [@fig:_Ref123456]" in manuscript
     assert 'caption-en="Workflow of the proposed method"' in manuscript
     if expected is None:
@@ -215,6 +216,23 @@ def test_convert_shared_row_titles_and_single_figure(
         assert title["y"] > max(panel["y"] + panel["height"] for panel in (left, right))
         assert all(panel["labelPosition"] == "none" for panel in (left, right))
     assert rows[0][2]["y"] + 25 < rows[1][0]["y"]
+    if chinese == "图 3‑9 对比图" and english == "Fig. 3‑9 Comparison":
+        # The two rows need separate page-break opportunities and editable bilingual captions.
+        grid = tmp_path / "grid"
+        subprocess.run(
+            [str(rust_executable), "convert", str(source), "-o", str(grid), "--offline"],
+            cwd=tmp_path, env={**os.environ, "PAPPER_RESOURCE_ROOT": str(ROOT)}, check=True, timeout=90,
+        )
+        text = (grid / "thesis-layout.md").read_text(encoding="utf-8")
+        files = sorted((grid / "media").glob("subfigure-*.svg"))
+        assert len(files) == 2
+        for title, translated in (("甲桥", "Bridge A"), ("乙桥", "Bridge B")):
+            row = next(line for line in text.splitlines() if line.startswith(f"![{title}]("))
+            assert 'width="100%"' in row and f'caption-en="{translated}"' in row
+        for path in files:
+            group = ET.parse(path).getroot()
+            assert path.name in text and len(group.findall(".//s:image", ns)) == 2
+            assert not group.findall(".//s:text", ns)
 
 
 def test_convert_tiff_panels_with_a_mismatched_english_letter(
@@ -270,6 +288,22 @@ def test_convert_tiff_panels_with_a_mismatched_english_letter(
     with Image.open(svg_path.parent / hrefs[0]) as png, Image.open(source_image) as tiff:
         assert png.format == "PNG" and png.size == tiff.size
         assert png.convert("RGB").tobytes() == tiff.convert("RGB").tobytes()
+
+    # A native caption must not prepend the Chinese letter to the explicit English one.
+    grid = tmp_path / "grid"
+    env = {**os.environ, "PAPPER_RESOURCE_ROOT": str(ROOT)}
+    subprocess.run(
+        [str(rust_executable), "convert", str(source), "-o", str(grid), "--offline"],
+        cwd=tmp_path, env=env, check=True, timeout=90,
+    )
+    (grid / "style.yml").write_text("docxNativeCrossref: true\n", encoding="utf-8")
+    subprocess.run(
+        [str(rust_executable), "build", "docx", "tiff-panels.md", "-o", "grid.docx", "--no-mathtype"],
+        cwd=grid, env=env, check=True, timeout=90,
+    )
+    rebuilt = Document(grid / "grid.docx")
+    paragraphs = ["".join(t.text or "" for t in p.iter(qn("w:t"))) for p in rebuilt._element.iter(qn("w:p"))]
+    assert "(d) 突变" in paragraphs and "(c) Mutation" in paragraphs and "(e) Minor" in paragraphs
 
 
 @pytest.mark.parametrize("layout", ["image-only-rows", "caption-rows", "line-break", "image-cell"])
@@ -346,11 +380,16 @@ def test_svg_rewrites_child_references_and_preserves_unsupported_groups(tmp_path
     """A converted child has no Markdown anchor; edits must not affect an unconverted sibling group."""
     source = tmp_path / "paper.md"
     source.write_text(
-        "See [@fig:a], and [panel B](#fig:b). Literal: `@fig:a`. See [@fig:b].\n\n"
-        "::: {#fig:pair}\n![left](a.png){#fig:a width=\"40%\" label=\"a\"} ![right](b.png){#fig:b width=\"60%\"}\n\nPair.\n:::\n\n"
+        "See [@fig:_RefPanel], and [panel B](#fig:b). Literal: `@fig:_RefPanel`. See [@fig:b].\n\n"
+        "见图[1](#_RefPanel)。\n\n"
+        "::: {#fig:pair}\n![left](a.png){#fig:_RefPanel width=\"40%\" label=\"a\"} ![right](b.png){#fig:b width=\"60%\"}\n\nPair.\n:::\n\n"
         "::: {#fig:math}\n![$x^2$](c.png){#fig:c} ![d](d.png)\n\nMath.\n:::\n\nSee [@fig:c].\n", encoding="utf-8")
-    result = run_pandoc(source, "-t", "markdown", "--wrap=none", "-L", str(ROOT / "pandoc/filters/convert/subfigure_svg.lua"))
-    assert "[@fig:pair] (a)" in result.stdout and "[panel B](#fig:pair)" in result.stdout and "`@fig:a`" in result.stdout
+    result = run_pandoc(source, "-t", "markdown", "--wrap=none",
+                        "-L", str(ROOT / "pandoc/filters/convert/crossrefs.lua"),
+                        "-L", str(ROOT / "pandoc/filters/convert/subfigure_svg.lua"))
+    assert "见图[-@fig:pair] (a)" in result.stdout
+    assert "[@fig:pair] (a)" in result.stdout and "[panel B](#fig:pair)" in result.stdout
+    assert "`@fig:_RefPanel`" in result.stdout
     assert "See [@fig:pair]." in result.stdout
     assert "subfigure-pair.svg" in result.stdout and "subfigure-math.svg" not in result.stdout
     assert "[@fig:c]" in result.stdout and "#fig:math" in result.stdout

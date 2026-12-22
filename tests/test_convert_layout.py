@@ -368,6 +368,63 @@ def test_convert_numbered_heading_references(tmp_path: Path, rust_executable: Pa
     assert ["".join(a.itertext()) for a in html.xpath('//a[@href="#sec:案例"]')] == ["2"]
 
 
+@pytest.mark.parametrize("native", [True, False])
+def test_convert_word_numbering_round_trip(tmp_path: Path, rust_executable: Path, native: bool) -> None:
+    """Keep Word numbers in sequence when only one equation has a REF bookmark."""
+    document = Document()
+    numbering = add_outline_numbering(document)
+    add_numbered_heading(document, "第一章的研究内容", 1, numbering)
+    add_numbered_heading(document, "测试方法", 2, numbering)
+    add_bookmark(add_numbered_heading(document, "案例分析", 3, numbering), "_RefCase", 1)
+    reference = document.add_paragraph("根据式")
+    add_field(reference, r"REF _RefLoss \h", "(1‑2)")
+    reference.add_run("计算，参见")
+    add_field(reference, r"REF _RefCase \r \h", "1.1.1")
+    reference.add_run("节。")
+    reference = document.add_paragraph("见式（")
+    add_field(reference, r"REF _RefLoss \h", "1‑2")
+    reference.add_run("），亦见 Eq. ")
+    add_field(reference, r"REF _RefLoss \h", "(1‑2)")
+    reference.add_run("。")
+    for ordinal in (1, 2):
+        paragraph = document.add_paragraph()
+        math = OxmlElement("m:oMath")
+        run = OxmlElement("m:r")
+        text = OxmlElement("m:t")
+        text.text = f"x={ordinal}"
+        run.append(text)
+        math.append(run)
+        paragraph._p.append(math)
+        paragraph.add_run(" (1‑")
+        add_field(paragraph, r"SEQ Equation \* ARABIC \s 1", str(ordinal), simple=ordinal == 1)
+        paragraph.add_run(")")
+        if ordinal == 2:
+            add_bookmark(paragraph, "_RefLoss", 2)
+    document.add_picture(str(ROOT / "template/examples/images/single-figure-example.png"))
+    caption = document.add_paragraph("图 1‑")
+    add_field(caption, r"SEQ 图 \* ARABIC \s 1", "1")
+    caption.add_run(" 测试插图")
+    caption = document.add_paragraph("表 1‑")
+    add_field(caption, r"SEQ 表 \* ARABIC \s 1", "1", simple=True)
+    caption.add_run(" 测试数据")
+    document.add_table(rows=2, cols=2).cell(0, 0).text = "样本"
+    document.add_paragraph("手写文字如图1-1所示，保留原文。")
+    markdown = convert_heading_fixture(document, tmp_path, rust_executable)
+    output = tmp_path / "converted"
+    assert "手写文字如图1-1所示" in markdown
+    assert 'original-number="图 1‑1"' in markdown and 'original-number="表 1‑1"' in markdown
+    (output / "style.yml").write_text(f"docxNativeCrossref: {str(native).lower()}\n", encoding="utf-8")
+    run_papper(rust_executable, output, "build", "docx", "headings.md", "-o", "rebuilt.docx")
+    result = Document(output / "rebuilt.docx")
+    paragraphs = ["".join(t.text or "" for t in p.iter(qn("w:t"))) for p in result._element.iter(qn("w:p"))]
+    assert "根据式(1-2)计算，参见1.1.1节。" in paragraphs
+    assert "见式（1-2），亦见 Eq. (1-2)。" in paragraphs
+    assert "图 1-1 测试插图" in paragraphs and "表 1-1 测试数据" in paragraphs
+    codes = [t.text.strip() for t in result._element.iter(qn("w:instrText"))]
+    assert sum(code.startswith("SEQ Equation ") for code in codes) == (2 if native else 0)
+    assert sum(code.startswith("REF ") for code in codes) == (4 if native else 0)
+
+
 def test_convert_refs_distinguish_duplicate_heading_titles(tmp_path: Path, rust_executable: Path) -> None:
     """Resolve same-named headings by bookmark and group aliases under one destination."""
     document = Document()

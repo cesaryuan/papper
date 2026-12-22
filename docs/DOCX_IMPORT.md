@@ -120,7 +120,22 @@ object or recovers a MathType formula. This selects MathType for the whole
 manuscript on DOCX rebuild. Native Word equations and ordinary images alone
 leave the project setting unchanged.
 
-Recognizable Word bookmark links become figure, table, equation, or section references, using the target labels recovered during import. Unknown links remain as imported by Pandoc. A bookmarked standalone equation loses its original numeric suffix, including numbers such as `(4‑6)` with a Word nonbreaking hyphen, so the build can renumber it. Without a bookmark, the source number is kept unless [`--fuzzy-crossrefs`](#reviewing-and-recovering-typed-references) recovers the equation. For the detailed behavior, see [Importing Word Documents](manuscript-syntax.md#importing-word-documents).
+Recognizable Word bookmark links become figure, table, equation, or section
+references. Prefixes outside a reference and parentheses around an equation
+number survive import. For example, `式(4‑6)` can become `式([-@eq:_Ref123])`.
+In Chinese manuscripts a numbered reference such as `[-@sec:case]节` displays
+the dotted section number, including after Word updates native fields.
+Links that display a heading title keep the title as link text.
+
+A recognized decimal Word sequence field (`SEQ`) or caption bookmark identifies
+a numbered target. Convert moves the original figure or table label into
+`original-number`, reuses the bookmark ID where possible, and assigns a unique
+ID such as `fig:2-3` otherwise. A standalone numbered equation such as
+`$x=y$ (4‑6)` with a sequence field becomes `$$x=y$$ {#eq:4-6}` even without
+an inbound reference. This keeps the numbering of later equations in sync.
+Review warnings about nonconsecutive saved numbers. Builds assign consecutive
+numbers based on position. The [manuscript guide](manuscript-syntax.md#importing-word-documents)
+describes supported labels and references.
 
 Import does not require you to decode every formula successfully before inspecting the Markdown. Check warnings and retained images when reviewing a document with many equations.
 
@@ -155,16 +170,22 @@ the translated overall title in the Markdown.
 Text drawn into a source picture stays part of that picture.
 
 A single image with matching Chinese and English captions in a layout table
-becomes a normal Markdown figure with `caption-en`. In a multi-image table,
-`--svg` can keep a bilingual `(a)` caption in a merged row as one editable text
-element centered below the pictures it describes. For adjacent full-width
+becomes a normal Markdown figure with `caption-en`. For adjacent full-width
 overall captions, import can recover a missing Word number field such as
 `图 ‑14` or `Fig. ‑.` from the other language's complete chapter and figure
 number when any remaining digits agree. In a grid whose images and two caption
-rows align column by column, `--svg` can pair the captions despite one differing
+rows align column by column, import can pair the captions despite one differing
 English panel letter in the row. The Chinese letter remains the panel label and
-the original English letter stays in the editable English text. Figure tables
+the original English letter stays in the editable English text. For example,
+`(d) 突变` and `(c) Mutation` each show their own letter once. Figure tables
 whose captions cannot be matched unambiguously remain intact.
+
+When every row has a merged title spanning several pictures, default export
+combines each row's pictures in a separate editable SVG. The row retains its
+panel ID, letter and bilingual captions in Markdown. Word can paginate the
+`subfigGrid` between rows. With `--svg`, the entire group becomes one SVG and
+each shared title appears centered under its row. This requires enough page
+space for the whole group.
 
 Use `papper convert paper.docx -o converted --subfigure-svg` (also `--svg`) to
 export all recognized groups as editable combination figures. Without
@@ -205,14 +226,15 @@ Relative or invalid image widths, images exactly 2 inches wide, and images alrea
 
 `papper convert` scans for numbered figures, tables and formulas, and for plain
 text that may refer to them, such as `如图1-14所示` or `as in Eq. (4-43)`.
-It prints the candidates to the terminal; the inferred edits are not applied
-to Markdown by default. Existing Word bookmark links are still converted.
+It prints the candidates to the terminal. By default, typed labels and prose
+references stay unchanged. Confirmed Word targets and links are still converted.
 
 Each `[crossrefs-fuzz] target` line contains one JSON record with a `key` such as
 `eq:4-43`, the original text, and any inferred edit. A `reference` line shows the
 matched phrase, its paragraph context, and the replacement citation when available.
-With `--fuzzy-crossrefs`, the same report marks changes made to the Markdown as
-`applied`. A target already usable as a reference can remain `available` while
+The report marks automatic numbering changes as `recovered`. The summary
+counts only inferred changes. With `--fuzzy-crossrefs`, the same report marks
+applied inferences as `applied`. A target already usable as a reference can remain `available` while
 new references to it are marked `applied`.
 `ambiguous`, `missing-target`, and `id-conflict` entries are left as they are.
 Review the candidates or applied changes: even a unique number can refer to another
@@ -228,8 +250,8 @@ papper convert existing-paper.docx -o converted --fuzzy-crossrefs \
 ```
 
 Use the report's `key` or `id` as the exclusion value. Excluding a target
-skips both its inferred edit and any inferred references to it. It does not
-undo Word bookmark links that were directly recovered. An exclusion that
+skips both its inferred edit and any inferred references to it. Confirmed
+sequence numbers and Word bookmark links are still recovered. An exclusion that
 matches no candidate stops the conversion before it writes output.
 
 Recovered references reuse existing target labels when possible. For example:

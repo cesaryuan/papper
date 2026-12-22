@@ -177,12 +177,14 @@ def test_convert_fuzzy_crossrefs_option(
         assert "如式 4-44" in markdown
         assert "shown in [@tbl:fuzz-1-3]" in markdown and "see [@fig:_RefMixed]" in markdown
         return
-    assert counts["target_changes"] == 4 and counts["reference_changes"] == 5
+    assert counts["target_changes"] == 3 and counts["reference_changes"] == 5
     assert targets["fig:1-14"]["action"] == "move-caption-number"
     assert targets["eq:4-43"]["action"] == "number-equation"
     target_status = "applied" if mode == "apply" else "available"
     reference_status = "applied" if mode == "apply" else "proposed"
-    assert all(item["status"] == target_status for item in targets.values() if "action" in item)
+    assert targets["fig:2"]["status"] == "recovered"
+    assert '![Mixed anchored and typed references]' in markdown and 'original-number="Fig. 2"' in markdown
+    assert all(item["status"] == target_status for item in targets.values() if "action" in item and not item["confirmed"])
     assert targets["eq:4-44"]["status"] == "available" and "action" not in targets["eq:4-44"]
     assert all(item["status"] == reference_status for item in references if "replacement" in item)
     assert any(item["context"].startswith("As in Eq. (4-43)") and item["text"] == "Eq. (4-43)"
