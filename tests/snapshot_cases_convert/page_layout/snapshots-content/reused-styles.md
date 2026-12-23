@@ -16,14 +16,6 @@ papperSettings:
       paragraphSpacing: {after: 0pt, before: 24pt}
     Imported 2:
       alignment: left
-      basedOn: Table Text
-      fontFamily: {chinese: 黑体, western: Times New Roman}
-      fontSize: 14pt
-      lineSpacing: 22pt
-      paragraphSpacing: {after: 0pt, before: 0pt}
-      type: paragraph
-    Imported 3:
-      alignment: left
       basedOn: Body Text
       fontFamily: {chinese: 黑体, western: Times New Roman}
       fontSize: 14pt
@@ -43,27 +35,18 @@ papperSettings:
 Report
 :::
 
-+-----------------------------------+-----------------------------------+
-| ::: {custom-style="Imported 2"}   | ::: {custom-style="Imported 2"}   |
-| Cell 0                            | Cell 1                            |
-| :::                               | :::                               |
-+:==================================+:==================================+
-| ::: {custom-style="Imported 2"}   | ::: {custom-style="Imported 2"}   |
-| Cell 2                            | Cell 3                            |
-| :::                               | :::                               |
-+-----------------------------------+-----------------------------------+
-| ::: {custom-style="Imported 2"}   | ::: {custom-style="Imported 2"}   |
-| Cell 4                            | Cell 5                            |
-| :::                               | :::                               |
-+-----------------------------------+-----------------------------------+
+| Cell 0 | Cell 1 |
+|:-------|:-------|
+| Cell 2 | Cell 3 |
+| Cell 4 | Cell 5 |
 
-: {align="left" autofit="fixed" cols="216pt,216pt" custom-style="TableNoBorder"}
+: {align="left" autofit="fixed" cols="216pt,216pt" custom-style="TableNoBorder" font-zh="黑体" font-west="Times New Roman" size="14pt" line="22pt" after="0pt" before="0pt"}
 
 []{t="sectionBreak" kind="nextPage" differentFirstPage="false" headerDistance="36.0pt" footerDistance="36.0pt"}
 
 # Chapter {#chapter .unnumbered}
 
-::: {custom-style="Imported 3"}
+::: {custom-style="Imported 2"}
 Paragraph 0
 
 Paragraph 1
@@ -71,7 +54,7 @@ Paragraph 1
 
 Unformatted break 1
 
-::: {custom-style="Imported 3"}
+::: {custom-style="Imported 2"}
 Paragraph 2
 
 Paragraph 3
@@ -79,7 +62,7 @@ Paragraph 3
 
 Unformatted break 2
 
-::: {custom-style="Imported 3"}
+::: {custom-style="Imported 2"}
 Paragraph 4
 
 Paragraph 5
@@ -87,7 +70,7 @@ Paragraph 5
 
 Unformatted break 3
 
-::: {custom-style="Imported 3"}
+::: {custom-style="Imported 2"}
 Paragraph 6
 
 Paragraph 7

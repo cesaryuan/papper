@@ -263,6 +263,34 @@ function tables.restore(doc, records)
   end})
 end
 
+--- Return true when a table can serialize cleanly as a Markdown pipe table without losing structure.
+local function pipe_eligible(tbl)
+  if #tbl.head.rows ~= 1 or #tbl.foot.rows > 0 then return false end
+  local function check_rows(rows)
+    for _, row in ipairs(rows or {}) do
+      for _, cell in ipairs(row.cells or {}) do
+        if cell.row_span ~= 1 or cell.col_span ~= 1 or #cell.contents > 1 then return false end
+        if #cell.contents == 1 then
+          local block = cell.contents[1]
+          if block.t ~= 'Plain' and block.t ~= 'Para' then return false end
+          local unsupported = false
+          pandoc.Div({block}):walk({
+            LineBreak = function() unsupported = true end,
+            Math = function(m) if m.mathtype == 'DisplayMath' then unsupported = true end end,
+          })
+          if unsupported then return false end
+        end
+      end
+    end
+    return true
+  end
+  if not check_rows(tbl.head.rows) then return false end
+  for _, body in ipairs(tbl.bodies or {}) do
+    if not check_rows(body.head) or not check_rows(body.body) then return false end
+  end
+  return true
+end
+
 --- Captionless grids need an attribute-only caption or Pandoc drops all table attributes.
 function tables.publish(tbl, names)
   local payload = tbl.attributes[key]
@@ -270,6 +298,11 @@ function tables.publish(tbl, names)
   tbl.attributes[key] = nil
   local info = pandoc.json.decode(payload)
   align_cells(tbl, info.alignment)
+  if info.column_widths and pipe_eligible(tbl) then
+    local specs = tbl.colspecs
+    for _, spec in ipairs(specs) do spec[2] = nil end
+    tbl.colspecs = specs
+  end
   local parts = {}
   local captioned = #tbl.caption.long > 0 or tbl.caption.short
   -- Captionless tables with no Word borders are layout grids (e.g. resume tables);

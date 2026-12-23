@@ -337,7 +337,9 @@ function reuse.collect(meta, body, styles, property, heading_level, covers, inse
     return key
   end
   for _, record in ipairs(covers) do
-    if record.inCell then
+    -- Skip empty markers and cell overrides whose table already carries inline hoisted typography
+    -- (direct table formatting overrides paragraph styles in Word, so those overrides stay inline).
+    if record.inCell and not record.hoistedParent and record.cover and next(record.cover) then
       add(record.cover, 'Table Text', {record=record}, true)
     end
   end
@@ -391,19 +393,27 @@ function reuse.collect(meta, body, styles, property, heading_level, covers, inse
     end
     ::continue::
   end
-  -- Promote repeated borderless back-matter table cell styles only when sharing a named
-  -- style saves space over writing inline table text attributes directly on each table.
+  -- Promote repeated uniform table cell styles (cover or back-matter tables) to
+  -- text-style="Imported N" only when sharing a named style saves space over inline attributes.
   local table_groups, table_order = {}, {}
   for _, node in ipairs(body.children) do
-    if xml.is(node, 'tbl') and node.backMatterCellStyle and next(node.backMatterCellStyle) then
-      local key, length = signature('Table Text', node.backMatterCellStyle)
-      local g = table_groups[key]
-      if not g then
-        g = {attrs=node.backMatterCellStyle, length=length, count=0, nodes={}}
-        table_groups[key], table_order[#table_order + 1] = g, g
+    if xml.is(node, 'tbl') then
+      local cell_attrs, kind
+      if node.coverTableMeta and node.coverTableMeta.uniform and next(node.coverTableMeta.hoisted) then
+        cell_attrs, kind = node.coverTableMeta.hoisted, 'cover'
+      elseif node.backMatterCellStyle and next(node.backMatterCellStyle) then
+        cell_attrs, kind = node.backMatterCellStyle, 'backmatter'
       end
-      g.count = g.count + 1
-      g.nodes[g.count] = node
+      if cell_attrs then
+        local key, length = signature('Table Text', cell_attrs)
+        local g = table_groups[key]
+        if not g then
+          g = {attrs=cell_attrs, length=length, count=0, targets={}}
+          table_groups[key], table_order[#table_order + 1] = g, g
+        end
+        g.count = g.count + 1
+        g.targets[g.count] = {node=node, kind=kind}
+      end
     end
   end
   for _, group in ipairs(table_order) do
@@ -418,9 +428,14 @@ function reuse.collect(meta, body, styles, property, heading_level, covers, inse
         serial = serial + 1
         result[name] = style
         generated[name] = true
-        for _, node in ipairs(group.nodes) do
-          node.customTextStyle = name
-          node.backMatterCellStyle = nil
+        for _, target in ipairs(group.targets) do
+          if target.kind == 'cover' then
+            target.node.coverTableMeta.attrs['custom-text-style'] = name
+            target.node.coverTableMeta.hoisted = {}
+          else
+            target.node.customTextStyle = name
+            target.node.backMatterCellStyle = nil
+          end
         end
       end
     end

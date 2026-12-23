@@ -121,21 +121,57 @@ def test_convert_reuses_direct_formatting_without_changing_style_boundaries(
         result = Document(directory / "roundtrip.docx")
         restored = [cell.paragraphs[0] for row in result.tables[0].rows for cell in row.cells]
         assert [p.text for p in restored] == [p.text for p in cells]
-        assert {p.style.name for p in restored} == {"Imported 2"}
+        assert all(p.runs[0].font.size == Pt(14) and p.paragraph_format.line_spacing == Pt(22) for p in restored)
+        assert restored[0].runs[0]._r.rPr.rFonts.get(qn("w:eastAsia")) == "黑体"
         body = [p for p in result.paragraphs if p.text.startswith("Paragraph ")]
         assert [p.text for p in body] == [p.text for p in prose]
-        assert {p.style.name for p in body} == {"Imported 3"}
+        assert {p.style.name for p in body} == {"Imported 2"}
         for i in (1, 2, 3):
             assert not next(p for p in result.paragraphs if p.text == f"Unformatted break {i}").style.name.startswith("Imported ")
-        for style, base in [(restored[0].style, "Table Text"), (body[0].style, "Body Text")]:
-            assert style.base_style.name == base
-            assert style.font.size == Pt(14) and style.paragraph_format.line_spacing == Pt(22)
-            assert style.element.rPr.rFonts.get(qn("w:eastAsia")) == "黑体"
-            # Auto-generated Imported N styles stay hidden from Word's Styles Gallery by default.
-            assert style.element.find(qn("w:qFormat")) is None
-            assert style.element.find(qn("w:semiHidden")) is not None
-            assert style.element.find(qn("w:unhideWhenUsed")) is None
+        style = body[0].style
+        assert style.base_style.name == "Body Text"
+        assert style.font.size == Pt(14) and style.paragraph_format.line_spacing == Pt(22)
+        assert style.element.rPr.rFonts.get(qn("w:eastAsia")) == "黑体"
+        # Auto-generated Imported N styles stay hidden from Word's Styles Gallery by default.
+        assert style.element.find(qn("w:qFormat")) is None
+        assert style.element.find(qn("w:semiHidden")) is not None
+        assert style.element.find(qn("w:unhideWhenUsed")) is None
         assert result.paragraphs[0].runs[0].font.size == Pt(23)
+
+    # When multiple uniform tables share the same cell typography, convert extracts a single
+    # Table Text-based style and assigns it via table text-style instead of per-cell Divs.
+    multi = Document()
+    for _ in range(3):
+        multi.add_paragraph()
+    heading = multi.add_paragraph("Multi-table Cover")
+    heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    heading.runs[0].font.size = Pt(22)
+    for t_index in range(5):
+        tbl = multi.add_table(rows=2, cols=2)
+        for row_i in range(2):
+            for col_i in range(2):
+                p = tbl.cell(row_i, col_i).paragraphs[0]
+                p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                p.paragraph_format.line_spacing = Pt(22)
+                p.paragraph_format.space_before = Pt(0)
+                p.paragraph_format.space_after = Pt(0)
+                r = p.add_run(f"T{t_index}-{row_i}-{col_i}")
+                r.font.name = "Times New Roman"
+                r._r.rPr.rFonts.set(qn("w:eastAsia"), "黑体")
+                r.font.size = Pt(14)
+    multi.add_section(WD_SECTION_START.NEW_PAGE)
+    multi.add_heading("Chapter", level=1)
+    multi.save(tmp_path / "multi.docx")
+    multi_out = tmp_path / "multi_out"
+    run_papper(rust_executable, tmp_path, "convert", "multi.docx", "-o", str(multi_out))
+    multi_md = (multi_out / "multi.md").read_text(encoding="utf-8")
+    assert multi_md.count('text-style="Imported 1"') == 5
+    assert 'custom-style="Imported 1"' not in multi_md
+    run_papper(rust_executable, multi_out, "build", "docx", "multi.md", "--no-mathtype", "-o", "multi_rebuilt.docx")
+    multi_rebuilt = Document(multi_out / "multi_rebuilt.docx")
+    cell_style = multi_rebuilt.tables[0].cell(0, 0).paragraphs[0].style
+    assert cell_style.name == "Imported 1" and cell_style.base_style.name == "Table Text"
+    assert cell_style.font.size == Pt(14) and cell_style.paragraph_format.line_spacing == Pt(22)
 
 
 def test_convert_cell_alignment_across_merged_rows(tmp_path: Path, rust_executable: Path) -> None:

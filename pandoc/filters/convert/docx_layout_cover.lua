@@ -50,6 +50,17 @@ local function typography(p, styles)
   return (tonumber(size) or 22)/2, chinese, western
 end
 
+--- Collapse identical chinese/western font slots into the shorthand fontFamily key.
+local function collapse_font_family(attrs)
+  local zh, west = attrs['fontFamily.chinese'], attrs['fontFamily.western']
+  if zh and west and zh == west then
+    attrs.fontFamily = zh
+    attrs['fontFamily.chinese'] = nil
+    attrs['fontFamily.western'] = nil
+  end
+  return attrs
+end
+
 --- Estimate empty line advances before Pandoc discards them. A Word line grid
 --- rounds the natural line height up to the next multiple of its pitch.
 local function paragraph(p, styles, property, pitch, in_cell, keep_indent)
@@ -69,8 +80,11 @@ local function paragraph(p, styles, property, pitch, in_cell, keep_indent)
   local height = rule == 'auto' and natural * line / 240 or line / 20
   if rule == 'atLeast' then height = math.max(natural, height) end
   local align = attr(property(p, 'jc', styles)) or 'left'
+  -- In table cells, preserve Word's proportional auto line spacing directly (e.g. 1 or 1.5)
+  -- instead of approximating different pt heights for CJK vs ASCII text.
+  local line_value = (in_cell and rule == 'auto') and ('%g'):format(line / 240) or pt(height)
   local attrs = {alignment=({both='justify', start='left', ['end']='right',center='center',
-    distribute='distribute',right='right'})[align] or 'left',fontSize=pt(size),lineSpacing=pt(height)}
+    distribute='distribute',right='right'})[align] or 'left',fontSize=pt(size),lineSpacing=line_value}
   if chinese then attrs['fontFamily.chinese'] = chinese end
   if western then attrs['fontFamily.western'] = western end
   if in_cell then
@@ -194,7 +208,8 @@ local function layout_table(tbl, styles)
           local p = xml.child(cell,'p')
           if not p or xml.child(cell,'tbl') or xml.child(pr,'vMerge') or xml.child(pr,'gridSpan')
             or xml.child(pr,'tcBorders') then return end
-          cells[#cells+1], count = p, count+1
+          count = count + 1
+          cells[#cells+1] = {p=p, col=count}
         end
       end
       if count ~= #widths then return end
@@ -208,7 +223,7 @@ local function layout_table(tbl, styles)
     local value = tonumber(attr(xml.child(margins, side), 'w') or '')
     if value then attrs['cell_margin_' .. side] = pt(value/20) end
   end
-  return attrs, cells
+  return attrs, cells, #widths
 end
 
 --- Return true when a table has no visible table, style, or cell borders.
@@ -539,32 +554,121 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
           blank, gap = blank+1, gap+before+height+after
         end
       elseif xml.is(node,'tbl') then
-        local attrs, cells = layout_table(node,styles)
+        local attrs, cells, col_count = layout_table(node,styles)
         if not attrs then
           mark_back_matter_sheets(body, sections, styles, property, heading_level, insert_marker, marker, index, baselines)
           return
         end
         if previous and gap > 0 then previous.attrs['paragraphSpacing.after'] = pt(previous.after+gap) end
         previous, gap = nil, 0
-        items[#items+1] = {cells=cells, attrs=attrs, grid=node}
+        items[#items+1] = {cells=cells, colCount=col_count, attrs=attrs, grid=node}
       end
     end
     if large == 0 or blank < 3 or #items > 20 then break end
     for _, item in ipairs(items) do
       if item.p then
         item.p.coverLayout = true
+        collapse_font_family(item.attrs)
         local rec = {cover=item.attrs}
         item.p._coverRecord = rec
         insert_marker(item.p, marker(rec))
       else
-        -- Cover layouts already supply fixed widths and an attribute-only caption.
+        -- Hoist shared column alignments and table-wide/majority cell typography onto the table,
+        -- leaving only minimal per-cell overrides so uniform tables can use pipe syntax or text-style.
         item.grid.coverLayout = true
-        local first = true
-        for _, p in ipairs(item.cells) do
-          if xml.text(p):find('%S') then
-            local attrs = paragraph(p,styles,property,pitch,true)
-            insert_marker(p,marker({cover=attrs, inCell=true, layoutTable=first and item.attrs or nil}))
-            first = false
+        local entries = {}
+        local col_counts = {}
+        for _, cell in ipairs(item.cells) do
+          if xml.text(cell.p):find('%S') then
+            local attrs = paragraph(cell.p, styles, property, pitch, true)
+            local has_cjk = xml.text(cell.p):find('[\128-\255]') ~= nil
+            entries[#entries + 1] = {p=cell.p, col=cell.col, attrs=attrs, has_cjk=has_cjk}
+            local al = attrs.alignment
+            if al == 'left' or al == 'center' or al == 'right' then
+              col_counts[cell.col] = col_counts[cell.col] or {}
+              col_counts[cell.col][al] = (col_counts[cell.col][al] or 0) + 1
+            end
+          end
+        end
+        local col_alignments = {}
+        for c = 1, item.colCount do
+          local counts = col_counts[c]
+          if counts then
+            local best, best_n = nil, 0
+            for _, dir in ipairs({'left', 'center', 'right'}) do
+              if (counts[dir] or 0) > best_n then best, best_n = dir, counts[dir] end
+            end
+            col_alignments[c] = best
+          end
+        end
+        for _, entry in ipairs(entries) do
+          if col_alignments[entry.col] and entry.attrs.alignment == col_alignments[entry.col] then
+            entry.attrs.alignment = nil
+          end
+        end
+        local hoist_keys = {
+          'fontFamily.chinese', 'fontFamily.western', 'fontSize', 'fontColor',
+          'bold', 'lineSpacing', 'paragraphSpacing.before', 'paragraphSpacing.after',
+        }
+        local hoisted = {}
+        if #entries > 0 then
+          for _, k in ipairs(hoist_keys) do
+            local counts, cjk_counts, total_cjk = {}, {}, 0
+            for _, entry in ipairs(entries) do
+              local val = entry.attrs[k]
+              if val ~= nil then
+                counts[val] = (counts[val] or 0) + 1
+                if k == 'fontFamily.chinese' and entry.has_cjk then
+                  cjk_counts[val] = (cjk_counts[val] or 0) + 1
+                  total_cjk = total_cjk + 1
+                end
+              end
+            end
+            local source = (k == 'fontFamily.chinese' and total_cjk > 0) and cjk_counts or counts
+            local denom = (k == 'fontFamily.chinese' and total_cjk > 0) and total_cjk or #entries
+            local best, best_n = nil, 0
+            for val, n in pairs(source) do
+              if n > best_n or (n == best_n and (best == nil or val < best)) then
+                best, best_n = val, n
+              end
+            end
+            if best ~= nil and best_n * 2 >= denom then
+              hoisted[k] = best
+            end
+          end
+        end
+        local has_overrides = false
+        for _, entry in ipairs(entries) do
+          for k, v in pairs(hoisted) do
+            if entry.attrs[k] == v then
+              entry.attrs[k] = nil
+            elseif k == 'fontFamily.chinese' and not entry.has_cjk then
+              -- East Asian font has no effect on pure-ASCII cells when the table supplies one.
+              entry.attrs[k] = nil
+            end
+          end
+          collapse_font_family(entry.attrs)
+          if next(entry.attrs) then has_overrides = true end
+        end
+        collapse_font_family(hoisted)
+        local table_meta = {
+          attrs = item.attrs,
+          hoisted = hoisted,
+          colAlignments = col_alignments,
+          uniform = not has_overrides,
+        }
+        item.grid.coverTableMeta = table_meta
+        local has_hoisted = next(hoisted) ~= nil
+        for idx, entry in ipairs(entries) do
+          if idx == 1 or next(entry.attrs) then
+            local rec = {
+              cover = next(entry.attrs) and entry.attrs or nil,
+              inCell = true,
+              hoistedParent = has_hoisted or nil,
+              layoutTable = idx == 1 and item.attrs or nil,
+              tableMeta = idx == 1 and table_meta or nil,
+            }
+            insert_marker(entry.p, marker(rec))
           end
         end
       end
@@ -582,25 +686,78 @@ local function ordered(attrs)
   return result
 end
 
+local align_to_pandoc = {left='AlignLeft', center='AlignCenter', right='AlignRight'}
+
+--- Return true when a table can serialize cleanly as a Markdown pipe table without losing structure.
+local function pipe_eligible(tbl)
+  if #tbl.head.rows ~= 1 or #tbl.foot.rows > 0 then return false end
+  local function check_rows(rows)
+    for _, row in ipairs(rows or {}) do
+      for _, cell in ipairs(row.cells or {}) do
+        if cell.row_span ~= 1 or cell.col_span ~= 1 or #cell.contents > 1 then return false end
+        if #cell.contents == 1 then
+          local block = cell.contents[1]
+          if block.t ~= 'Plain' and block.t ~= 'Para' then return false end
+          local unsupported = false
+          pandoc.Div({block}):walk({
+            LineBreak = function() unsupported = true end,
+            Math = function(m) if m.mathtype == 'DisplayMath' then unsupported = true end end,
+          })
+          if unsupported then return false end
+        end
+      end
+    end
+    return true
+  end
+  if not check_rows(tbl.head.rows) then return false end
+  for _, body in ipairs(tbl.bodies or {}) do
+    if not check_rows(body.head) or not check_rows(body.body) then return false end
+  end
+  return true
+end
+
 --- Materialize only marked paragraphs and table cells using editable Markdown formatting.
 function cover.restore(doc, records)
-  --- Move the marker onto its enclosing paragraph.
+  --- Move the marker onto its enclosing paragraph, or just strip it when no overrides remain.
   local function format(p)
     for i, span in ipairs(p.content) do
       if span.t == 'Span' and span.classes:includes('papper-cover-format') then
         local record = records[span.identifier]
         p.content:remove(i)
-        return pandoc.Div({pandoc.Para(p.content)}, pandoc.Attr('', {}, ordered(record.cover)))
+        if record and record.cover and next(record.cover) then
+          return pandoc.Div({pandoc.Para(p.content)}, pandoc.Attr('', {}, ordered(record.cover)))
+        end
+        return p
       end
     end
   end
   return doc:walk({traverse='topdown', Para=format, Plain=format, Table=function(tbl)
-    local attrs
+    local attrs, meta
     tbl:walk({Span=function(span)
       local record = records[span.identifier]
-      if record and record.layoutTable then attrs = record.layoutTable end
+      if record and record.layoutTable then
+        attrs = record.layoutTable
+        meta = record.tableMeta
+      end
     end})
     if not attrs then return end
+    tbl = tbl:walk({Para=format, Plain=format})
+    if meta and meta.colAlignments then
+      local specs = tbl.colspecs
+      for c, spec in ipairs(specs) do
+        local dir = meta.colAlignments[c]
+        if dir and align_to_pandoc[dir] then spec[1] = align_to_pandoc[dir] end
+      end
+      tbl.colspecs = specs
+    end
+    if meta and meta.hoisted and not attrs['custom-text-style'] then
+      for k, v in pairs(meta.hoisted) do attrs[k] = v end
+    end
+    if attrs.column_widths and pipe_eligible(tbl) then
+      local specs = tbl.colspecs
+      for _, spec in ipairs(specs) do spec[2] = nil end
+      tbl.colspecs = specs
+    end
     -- The Markdown writer drops attributes on captionless grids. Use the same
     -- attribute-only caption accepted for a handwritten, unnumbered table.
     local parts = {}
@@ -608,7 +765,7 @@ function cover.restore(doc, records)
       parts[#parts+1] = (names.table[pair[1]] or pair[1]) .. '="' .. pair[2] .. '"'
     end
     tbl.caption.long = {pandoc.Plain({pandoc.RawInline('markdown','{' .. table.concat(parts,' ') .. '}')})}
-    return tbl
+    return tbl, false
   end})
 end
 

@@ -384,7 +384,7 @@ local function recover_markers(document, prefix, records)
         -- Keep the proof of a Word SEQ on its digits, including inside a layout table.
         result:insert(pandoc.Span({pandoc.Str(record.result)},
           pandoc.Attr('', {'papper-word-seq'}, {kind=record.sequence})))
-      elseif record and record.cover then
+      elseif record and (record.cover or record.layoutTable) then
         result:insert(pandoc.Span({}, pandoc.Attr(token, {'papper-cover-format'})))
       elseif record and (record.visio or record.imageGap) then
         result:insert(pandoc.Span({}, pandoc.Attr(token, {'papper-picture-source'})))

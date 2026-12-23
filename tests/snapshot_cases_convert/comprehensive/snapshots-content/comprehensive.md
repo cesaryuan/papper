@@ -122,13 +122,10 @@ References: [@eq:_RefConvertTwoCell] and [@eq:_RefConvertTextLabel]; unknown tar
 
 ## Ordinary table {#ordinary-table .unnumbered}
 
-+-------------------------------------------+-----------------------------------+
-| Item[]{#_RefConvertOrdinaryTable .anchor} | Value                             |
-+===========================================+===================================+
-| Alpha                                     | 10                                |
-+-------------------------------------------+-----------------------------------+
-| 中文                                      | 20                                |
-+-------------------------------------------+-----------------------------------+
+| Item[]{#_RefConvertOrdinaryTable .anchor} | Value |
+|-------------------------------------------|-------|
+| Alpha                                     | 10    |
+| 中文                                      | 20    |
 
 : {width="auto" cols="207.4pt,207.4pt" autofit="content"}
 
