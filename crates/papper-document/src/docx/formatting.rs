@@ -537,9 +537,65 @@ pub(crate) fn apply_para_equation(document: &mut Element, styles: &mut Element) 
             properties.remove("w:tabs");
             // Direct spacing would mask Para Equation. Authored local overrides run later.
             properties.remove("w:spacing");
+            keep_equation_number_hyphens_unbroken(paragraph);
         }
     }
     Ok(())
+}
+
+/// Prevent Word from splitting a display equation number like `(4-10)` across lines at `-`.
+fn keep_equation_number_hyphens_unbroken(paragraph: &mut Element) {
+    let Some(last_tab_index) = paragraph
+        .children
+        .iter()
+        .rposition(|node| matches!(node, Node::Element(el) if el.contains("w:tab")))
+    else {
+        return;
+    };
+    for node in &mut paragraph.children[last_tab_index + 1..] {
+        if let Node::Element(element) = node {
+            element.visit_mut(&mut |run| {
+                if run.name != "w:r" || run.child("w:instrText").is_some() {
+                    return;
+                }
+                let has_hyphen = run.elements().any(|child| {
+                    child.name == "w:t" && child.direct_text().contains('-')
+                });
+                if !has_hyphen {
+                    return;
+                }
+                let mut rebuilt = Vec::with_capacity(run.children.len() + 2);
+                for child_node in std::mem::take(&mut run.children) {
+                    if let Node::Element(text_el) = &child_node
+                        && text_el.name == "w:t"
+                    {
+                        let raw = text_el.direct_text();
+                        if raw.contains('-') {
+                            for (i, segment) in raw.split('-').enumerate() {
+                                if i > 0 {
+                                    rebuilt.push(Node::Element(Element::new("w:noBreakHyphen")));
+                                }
+                                if !segment.is_empty() {
+                                    let mut piece = Element::new("w:t");
+                                    if segment.starts_with(' ')
+                                        || segment.ends_with(' ')
+                                        || text_el.attr("xml:space") == Some("preserve")
+                                    {
+                                        piece.set("xml:space", "preserve");
+                                    }
+                                    piece.children.push(Node::Text(segment.to_owned()));
+                                    rebuilt.push(Node::Element(piece));
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                    rebuilt.push(child_node);
+                }
+                run.children = rebuilt;
+            });
+        }
+    }
 }
 
 /// Recognize only equation OLE programs so ordinary embedded objects retain their styling.

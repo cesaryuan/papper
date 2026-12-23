@@ -1,4 +1,6 @@
--- Import local typography only on leading title sheets, leaving ordinary prose editable.
+-- Import local typography on leading title sheets and standalone declaration/statement
+-- sheets (e.g. copyright/originality declarations with centered subheadings, intentional
+-- blank lines, and right-aligned signature lines), leaving ordinary prose editable.
 -- For example, a centered 24 pt line after three empty Word paragraphs becomes a
 -- formatted Markdown Div with a single paragraphSpacing.before attribute.
 local xml = dofile(pandoc.path.join {pandoc.path.directory(PANDOC_SCRIPT_FILE), 'docx_layout_xml.lua'})
@@ -48,7 +50,7 @@ end
 
 --- Estimate empty line advances before Pandoc discards them. A Word line grid
 --- rounds the natural line height up to the next multiple of its pitch.
-local function paragraph(p, styles, property, pitch, in_cell)
+local function paragraph(p, styles, property, pitch, in_cell, keep_indent)
   local size, chinese, western = typography(p, styles)
   local spacing = property(p, 'spacing', styles)
   local rule = attr(spacing, 'lineRule') or 'auto'
@@ -72,10 +74,75 @@ local function paragraph(p, styles, property, pitch, in_cell)
   if in_cell then
     -- The build template adds space around Table Text even on borderless grids.
     attrs['paragraphSpacing.before'], attrs['paragraphSpacing.after'] = pt(before), pt(after)
+  elseif keep_indent then
+    local indent = property(p, 'ind', styles)
+    local chars = tonumber(attr(indent, 'firstLineChars') or '')
+    attrs.firstLineIndentChars = chars and chars > 0 and tostring(chars / 100) or '0'
   else
     attrs.firstLineIndentChars = '0'
   end
   return attrs, height, before, after
+end
+
+--- Remove left indentation on centered/right-aligned lines so Pandoc never turns them into BlockQuotes.
+local function strip_left_indent(p)
+  local ind = xml.child(xml.child(p, 'pPr'), 'ind')
+  if not ind then return end
+  local changed = false
+  for key in pairs(ind.attrs) do
+    local local_name = key:match('([^:]+)$')
+    if local_name == 'left' or local_name == 'leftChars' then
+      ind.attrs[key], changed = nil, true
+    end
+  end
+  if changed then ind.dirty = true end
+end
+
+--- Convert runs of two or more ASCII spaces into non-breaking spaces so signature gaps survive Markdown.
+local function preserve_multi_spaces(p)
+  local texts, combined = {}, {}
+  for _, run in ipairs(p.children) do
+    if xml.is(run, 'r') then
+      for _, child in ipairs(run.children) do
+        if xml.is(child, 't') then
+          local parts = {}
+          for _, item in ipairs(child.children) do
+            if type(item) == 'string' then parts[#parts + 1] = xml.decode(item) end
+          end
+          local raw = table.concat(parts)
+          texts[#texts + 1] = {node=child, text=raw}
+          combined[#combined + 1] = raw
+        end
+      end
+    end
+  end
+  local full = table.concat(combined)
+  if not full:find('  ', 1, true) then return end
+  local nbsp_mask = {}
+  local pos = 1
+  while true do
+    local first, last = full:find('  +', pos)
+    if not first then break end
+    for i = first, last do nbsp_mask[i] = true end
+    pos = last + 1
+  end
+  local offset = 0
+  for _, entry in ipairs(texts) do
+    local raw = entry.text
+    local changed, out = false, {}
+    for i = 1, #raw do
+      if nbsp_mask[offset + i] then
+        out[i], changed = '\194\160', true
+      else
+        out[i] = raw:sub(i, i)
+      end
+    end
+    offset = offset + #raw
+    if changed then
+      entry.node.children = {xml.escape(table.concat(out))}
+      xml.set(entry.node, 'xml:space', 'preserve')
+    end
+  end
 end
 
 --- Reuse the title sheet estimate for a blank line inside a picture cell.
@@ -134,10 +201,77 @@ local function layout_table(tbl, styles)
   return attrs, cells
 end
 
+--- Recover standalone statement/declaration sheets (e.g. originality declarations)
+--- that begin with one unnumbered Level-1 heading and use blank paragraphs plus
+--- centered subheadings or right-aligned signature lines for page layout.
+local function mark_statement_sheets(body, sections, styles, property, heading_level, insert_marker, marker, first_index)
+  for index = first_index, #sections do
+    local section = sections[index]
+    local sec_start = index == 1 and 1 or sections[index - 1].ending + 1
+    if section.kind == 'continuous' or (index < #sections and sections[index + 1].kind == 'continuous') then
+      goto next_section
+    end
+    local last = body.children[section.ending]
+    local sect_props = xml.is(last, 'sectPr') and last or xml.child(xml.child(last, 'pPr'), 'sectPr')
+    local grid = xml.child(sect_props, 'docGrid')
+    local pitch = attr(grid, 'type') and attr(grid, 'type') ~= 'default' and tonumber(attr(grid, 'linePitch') or '')
+    pitch = pitch and pitch / 20 or nil
+    local seen_h1, items, blank, gap, styled_layout = false, {}, 0, 0, false
+    for i = sec_start, section.ending do
+      local node = body.children[i]
+      if xml.is(node, 'tbl') then goto next_section end
+      if xml.is(node, 'p') then
+        local level = heading_level(node, styles)
+        local has_text = xml.text(node):find('%S') ~= nil
+        if not seen_h1 then
+          if not has_text then
+            -- Ignore empty paragraphs before the section's leading title.
+          elseif level == 1 and not property(node, 'numPr', styles) then
+            seen_h1 = true
+          else
+            goto next_section
+          end
+        else
+          if level or property(node, 'numPr', styles) then goto next_section end
+          local unsupported = false
+          xml.walk(node, function(v)
+            if xml.is(v, 'drawing') or xml.is(v, 'object') or xml.is(v, 'fldChar')
+              or xml.is(v, 'br') or xml.is(v, 'pict') then unsupported = true end
+          end)
+          if unsupported then goto next_section end
+          local attrs, height, before, after = paragraph(node, styles, property, pitch, false, true)
+          if has_text then
+            local sz = tonumber(attrs.fontSize:match('^[%d.]+')) or 0
+            if (attrs.alignment == 'center' and sz >= 14) or attrs.alignment == 'right' then
+              styled_layout = true
+            end
+            attrs['paragraphSpacing.before'], attrs['paragraphSpacing.after'] = pt(before + gap), pt(after)
+            items[#items + 1], gap = {p=node, attrs=attrs}, 0
+          else
+            blank, gap = blank + 1, gap + before + height + after
+          end
+        end
+      end
+    end
+    if seen_h1 and styled_layout and blank >= 3 and #items >= 2 and #items <= 20 then
+      for _, item in ipairs(items) do
+        item.p.coverLayout = true
+        if item.attrs.alignment == 'right' or item.attrs.alignment == 'center' then
+          strip_left_indent(item.p)
+        end
+        preserve_multi_spaces(item.p)
+        insert_marker(item.p, marker({cover=item.attrs}))
+      end
+    end
+    ::next_section::
+  end
+end
+
 --- Look for isolated, spacious title sheets before the first heading, regardless of language.
 function cover.mark(body, sections, styles, property, heading_level, insert_marker, marker)
-  local start = 1
+  local start, next_section = 1, 1
   for index, section in ipairs(sections) do
+    next_section = index
     if index == #sections or sections[index+1].kind == 'continuous' then break end
     local last = body.children[section.ending]
     local props = xml.child(xml.child(last,'pPr'),'sectPr')
@@ -148,13 +282,19 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
     for i = start, section.ending do
       local node = body.children[i]
       if xml.is(node,'p') then
-        if heading_level(node,styles) or xml.child(xml.child(node,'pPr'),'numPr') then return end
+        if heading_level(node,styles) or xml.child(xml.child(node,'pPr'),'numPr') then
+          mark_statement_sheets(body, sections, styles, property, heading_level, insert_marker, marker, index)
+          return
+        end
         local unsupported = false
         xml.walk(node,function(v)
           if xml.is(v,'drawing') or xml.is(v,'object') or xml.is(v,'fldChar') or xml.is(v,'br')
             or xml.is(v,'pict') then unsupported = true end
         end)
-        if unsupported then return end
+        if unsupported then
+          mark_statement_sheets(body, sections, styles, property, heading_level, insert_marker, marker, index)
+          return
+        end
         local attrs, height, before, after = paragraph(node,styles,property,pitch)
         if xml.text(node):find('%S') then
           if attrs.alignment == 'center' and tonumber(attrs.fontSize:match('^[%d.]+')) >= 16 then large = large + 1 end
@@ -166,7 +306,10 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
         end
       elseif xml.is(node,'tbl') then
         local attrs, cells = layout_table(node,styles)
-        if not attrs then return end
+        if not attrs then
+          mark_statement_sheets(body, sections, styles, property, heading_level, insert_marker, marker, index)
+          return
+        end
         if previous and gap > 0 then previous.attrs['paragraphSpacing.after'] = pt(previous.after+gap) end
         previous, gap = nil, 0
         items[#items+1] = {cells=cells, attrs=attrs, grid=node}
@@ -190,8 +333,9 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
         end
       end
     end
-    start = section.ending+1
+    start, next_section = section.ending+1, index+1
   end
+  mark_statement_sheets(body, sections, styles, property, heading_level, insert_marker, marker, next_section)
 end
 
 --- Keep output stable across Lua hash seeds.

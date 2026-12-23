@@ -1,6 +1,8 @@
--- Preserve Word's table widths, automatic column adjustment and cell text alignment.
--- For example, a full-width table may become width="100%" column_widths="72pt,216pt"
--- autofit="content". Publish only tables left after figure and equation recovery.
+-- Preserve Word's table widths, automatic column adjustment, cell text alignment,
+-- and borderless layout tables (e.g. resume grids outside cover sheets).
+-- For example, a full-width borderless table may become width="100%" cols="72pt,216pt"
+-- autofit="content" custom-style="TableNoBorder". Publish only tables left after figure
+-- and equation recovery.
 local xml = dofile(pandoc.path.join {pandoc.path.directory(PANDOC_SCRIPT_FILE), 'docx_layout_xml.lua'})
 local tables = {}
 local key = 'papper-convert-table-layout'
@@ -148,18 +150,84 @@ local function saved_columns(grid)
   return columns
 end
 
+--- Return true when a tblBorders/tcBorders node defines at least one visible line.
+local function has_visible_border(borders)
+  if not borders then return false end
+  for _, edge in ipairs(borders.children) do
+    if type(edge) == 'table' then
+      local val = xml.attr(edge, 'val')
+      if val and val ~= 'none' and val ~= 'nil' then
+        local sz = tonumber(xml.attr(edge, 'sz') or '')
+        if not sz or sz > 0 then return true end
+      end
+    end
+  end
+  return false
+end
+
+--- Detect tables that render with no visible borders in Word (neither table/style nor cell borders).
+local function is_borderless(tbl, styles)
+  local props = xml.child(tbl, 'tblPr')
+  if has_visible_border(xml.child(props, 'tblBorders')) then return false end
+  local style_node = xml.child(props, 'tblStyle')
+  if style_node then
+    local id = xml.attr(style_node, 'val')
+    local seen = {}
+    while id do
+      local style = styles[id]
+      -- Stay conservative if a referenced table style is absent from styles.xml.
+      if not style then return false end
+      if seen[style] then break end
+      seen[style] = true
+      if has_visible_border(xml.child(xml.child(style, 'tblPr'), 'tblBorders')) then return false end
+      for _, child in ipairs(style.children) do
+        if xml.is(child, 'tblStylePr') then
+          if has_visible_border(xml.child(xml.child(child, 'tblPr'), 'tblBorders'))
+            or has_visible_border(xml.child(xml.child(child, 'tcPr'), 'tcBorders')) then
+            return false
+          end
+        end
+      end
+      local parent = xml.child(style, 'basedOn')
+      id = parent and xml.attr(parent, 'val') or nil
+    end
+  end
+  for _, row in ipairs(tbl.children) do
+    if xml.is(row, 'tr') then
+      for _, cell in ipairs(row.children) do
+        if xml.is(cell, 'tc') then
+          if has_visible_border(xml.child(xml.child(cell, 'tcPr'), 'tcBorders')) then
+            return false
+          end
+        end
+      end
+    end
+  end
+  return true
+end
+
 --- Bind each grid to its first cell. Adjacent captions must remain next to their tables.
 function tables.mark(tbl, styles, paragraph_property, paragraph)
   local cell = xml.child(xml.child(tbl, 'tr'), 'tc')
   if not cell then return end
   local props = xml.child(tbl, 'tblPr')
   local layout = property(props, styles, 'tblLayout')
+  local borderless = is_borderless(tbl, styles)
   local record = {
     width=preferred(property(props, styles, 'tblW')),
     autofit=layout and xml.attr(layout, 'type') == 'fixed' and 'fixed' or 'content',
     columns=saved_columns(xml.child(tbl, 'tblGrid')),
     alignment=cell_alignment(tbl, styles, paragraph_property),
+    borderless=borderless or nil,
   }
+  if borderless then
+    local margins = xml.child(props, 'tblCellMar')
+    for _, side in ipairs({'left', 'right', 'top', 'bottom'}) do
+      local edge = xml.child(margins, side)
+      local value = edge and tonumber(xml.attr(edge, 'w') or '')
+      if value then record['cell_margin_' .. side] = ('%gpt'):format(value / 20) end
+    end
+  end
   -- A separate paragraph keeps the marker out of links, equations and image runs.
   table.insert(cell.children, xml.is(cell.children[1], 'tcPr') and 2 or 1, paragraph(record))
 end
@@ -198,10 +266,23 @@ function tables.publish(tbl, names)
   align_cells(tbl, info.alignment)
   local parts = {}
   local captioned = #tbl.caption.long > 0 or tbl.caption.short
-  for _, name in ipairs({'width', 'column_widths', 'autofit'}) do
-    if info[name] then
-      if captioned then tbl.attributes[name] = info[name]
-      else parts[#parts+1] = (names[name] or name) .. '="' .. info[name] .. '"' end
+  -- Captionless tables with no Word borders are layout grids (e.g. resume tables);
+  -- keep them borderless instead of styling them as academic three-line tables.
+  if info.borderless and not captioned then
+    info['custom-style'] = 'TableNoBorder'
+  end
+  for _, name in ipairs({
+    'width', 'column_widths', 'autofit', 'custom-style',
+    'cell_margin_left', 'cell_margin_right', 'cell_margin_top', 'cell_margin_bottom',
+  }) do
+    if info[name] and (captioned or name ~= 'custom-style' or info.borderless) then
+      if captioned then
+        if name ~= 'custom-style' and not name:match('^cell_margin_') then
+          tbl.attributes[name] = info[name]
+        end
+      else
+        parts[#parts+1] = (names[name] or name) .. '="' .. info[name] .. '"'
+      end
     end
   end
   if not captioned then

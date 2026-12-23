@@ -25,9 +25,9 @@ function M.drop_prefix(inlines, remaining)
   return result, remaining
 end
 
---- Serialize inline formatting without folding text onto extra lines.
+--- Serialize inline formatting without folding text onto extra lines or flattening quotes.
 function M.markdown(inlines)
-  return pandoc.write(pandoc.Pandoc{pandoc.Plain(inlines)}, 'markdown', {wrap_text='none'}):gsub('%s+$', '')
+  return pandoc.write(pandoc.Pandoc{pandoc.Plain(inlines)}, 'markdown-smart', {wrap_text='none'}):gsub('%s+$', '')
 end
 
 return M

@@ -735,10 +735,12 @@ fn convert_docx(args: crate::ConvertArgs) -> Result<()> {
         .zotero_data_dir
         .as_ref()
         .map(|path| absolute(path, &project));
+    let bundled_csl_dir = resources.resource("pandoc/csl");
     let restored_csl = crate::convert_csl::RestoredCsl::prepare(
         &source,
         &output,
         zotero_data_dir.as_deref(),
+        bundled_csl_dir.is_dir().then_some(bundled_csl_dir.as_path()),
         args.offline,
     )
     .unwrap_or_else(|error| {
@@ -752,7 +754,9 @@ fn convert_docx(args: crate::ConvertArgs) -> Result<()> {
         "--from=docx+citations".into(),
         // Simple/multiline tables can split long image syntax at a column
         // boundary. Pipe/grid tables retain conservatively preserved layouts.
-        "--to=markdown-simple_tables-multiline_tables".into(),
+        // Disable smart typography so Word's curly quotes stay curly in Markdown
+        // instead of flattening to ASCII quotes that break CJK quote pairing on rebuild.
+        "--to=markdown-smart-simple_tables-multiline_tables".into(),
         "--wrap=none".into(),
         // Filters can add metadata such as subfigGrid even to English documents.
         "--standalone".into(),

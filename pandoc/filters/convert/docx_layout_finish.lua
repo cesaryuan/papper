@@ -8,12 +8,33 @@ local fields = dofile(pandoc.path.join {directory, 'docx_layout_fields.lua'})
 local borders = dofile(pandoc.path.join {directory, 'docx_layout_borders.lua'})
 local tables = dofile(pandoc.path.join {directory, 'docx_layout_tables.lua'})
 local names = dofile(pandoc.path.join {directory, 'docx_layout_names.lua'})
-local writer = 'markdown-simple_tables-multiline_tables'
+local writer = 'markdown-smart-simple_tables-multiline_tables'
+
+--- Keep literal ASCII double quotes from the source DOCX from turning into curly quotes on rebuild.
+--- Because the writer disables +smart to preserve CJK curly quotes verbatim, literal `"` in text runs
+--- must be escaped as `\"` so Pandoc's +smart reader reproduces straight quotes faithfully.
+local function escape_ascii_quotes(node)
+  return node:walk({
+    Str = function(str)
+      if not str.text:find('"', 1, true) then return nil end
+      local out, pos = pandoc.Inlines {}, 1
+      while true do
+        local found = str.text:find('"', pos, true)
+        if not found then break end
+        if found > pos then out:insert(pandoc.Str(str.text:sub(pos, found - 1))) end
+        out:insert(pandoc.RawInline('markdown', '\\"'))
+        pos = found + 1
+      end
+      if pos <= #str.text then out:insert(pandoc.Str(str.text:sub(pos))) end
+      return out
+    end,
+  })
+end
 
 --- Serialize story content without adding local paragraph-alignment blocks.
 local function story_content(stories, id)
   if not id then return '' end
-  local blocks = stories[id] or pandoc.Blocks {}
+  local blocks = escape_ascii_quotes(pandoc.Pandoc(stories[id] or pandoc.Blocks {})).blocks
   local text = pandoc.write(pandoc.Pandoc(blocks), writer, {wrap_text='none'})
     :gsub('\r\n', '\n'):gsub('\r', '\n'):gsub('%s+$', '')
   -- A single paragraph is inline Markdown in the page-story reader. All other
@@ -54,7 +75,7 @@ function Pandoc(document)
   document = borders.restore(document)
   document = names.publish(document)
   local metadata = document.meta['papper-convert-layout']
-  if not metadata then return document end
+  if not metadata then return escape_ascii_quotes(document) end
   document.meta['papper-convert-layout'] = nil
   local manifest = pandoc.json.decode(pandoc.utils.stringify(metadata), false)
   local stories, body, active = {}, pandoc.Blocks {}, nil
@@ -101,6 +122,7 @@ function Pandoc(document)
         section_fragment(manifest.sections[record.section], record.section, manifest, stories))
     end
   end})
+  document = escape_ascii_quotes(document)
   if has_empty then
     -- Pandoc omits empty metadata strings entirely. A missing footer content
     -- inherits the bundled page number, so write the header with placeholders

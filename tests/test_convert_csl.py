@@ -171,3 +171,16 @@ def test_convert_retains_identity_when_csl_unavailable(
     assert "csl" not in metadata
     assert not list(output.glob("*.csl"))
     assert "Could not restore CSL" in result.stderr
+
+
+def test_convert_falls_back_to_bundled_csl(
+    tmp_path: Path, rust_executable: Path,
+) -> None:
+    """Recover bundled CSL files by embedded style ID when Zotero does not hold a local copy."""
+    bundled_id = "https://zotero-chinese.com/styles/GB-T-7714—2015（顺序编码，双语，姓名不大写，无URL、DOI）"
+    metadata, output, result = convert(rust_executable, tmp_path, f'<data><style id="{bundled_id}"/></data>')
+    assert metadata["zotero-style-id"] == bundled_id
+    assert "csl" in metadata
+    assert (output / metadata["csl"]).is_file()
+    assert "Using bundled CSL" in result.stdout
+    assert "Could not restore CSL" not in result.stderr

@@ -23,7 +23,7 @@ papperSettings:
 | 0            | 1                                   |
 +--------------+-------------------------------------+
 
-: {width="255pt" cols="71.85pt,183.15pt" autofit="fixed"}
+: {width="255pt" cols="71.85pt,183.15pt" autofit="fixed" custom-style="TableNoBorder"}
 
 +-----------------------+-----------------------------+
 | auto 0                | auto 1                      |
@@ -31,7 +31,7 @@ papperSettings:
 | 0                     | 1                           |
 +-----------------------+-----------------------------+
 
-: {width="auto" cols="115pt,145pt" autofit="content"}
+: {width="auto" cols="115pt,145pt" autofit="content" custom-style="TableNoBorder"}
 
 +-------+-------------------------------------------+
 | dxa 0 | dxa 1                                     |
@@ -39,4 +39,4 @@ papperSettings:
 | 0     | 1                                         |
 +-------+-------------------------------------------+
 
-: {width="300pt" autofit="content"}
+: {width="300pt" autofit="content" custom-style="TableNoBorder"}

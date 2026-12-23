@@ -172,3 +172,38 @@ def test_convert_page_and_table_widths(tmp_path: Path, rust_executable: Path, sn
     md = (output / "geometry.md").read_text(encoding="utf-8")
     assert_snapshot(md, ROOT / "tests/snapshot_cases_convert/page_layout/snapshots-content/table_widths.md",
                     update=snapshot_update)
+
+
+def test_display_equation_nonbreaking_hyphen_and_overflow_warning(
+    tmp_path: Path, rust_executable: Path,
+) -> None:
+    """Keep chapter-numbered equation hyphens non-breaking and warn when a display equation is too wide."""
+    manuscript = tmp_path / "equations.md"
+    manuscript.write_text(
+        "---\n"
+        "lang: zh-CN\n"
+        "numberSections: true\n"
+        "chapters: true\n"
+        "papperSettings:\n"
+        "  mathtype: true\n"
+        "  docxNativeCrossref: true\n"
+        "---\n\n"
+        "# 绪论\n\n"
+        "$$a + b = c$$ {#eq:short}\n\n"
+        "$$\\alpha_{s,c,h,w}^{a}=\\text{LN}(w_k^a z_{s,c,h,w})+\\text{LN}(w_q^a z_{s,c,h,w})+\\text{LN}(w_v^a z_{s,c,h,w})+\\text{LN}(w_o^a z_{s,c,h,w})$$ {#eq:wide}\n",
+        encoding="utf-8",
+    )
+    env = {**os.environ, "PAPPER_RESOURCE_ROOT": str(ROOT), "PAPPER_HOME": str(tmp_path / "state")}
+    result = subprocess.run(
+        [str(rust_executable), "build", "docx", str(manuscript), "-o", str(tmp_path / "equations.docx")],
+        cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8", timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "[WARN] Display equation (1-2)" in result.stderr
+    assert "[WARN] Display equation (1-1)" not in result.stderr
+
+    doc = Document(tmp_path / "equations.docx")
+    eq_paras = [p for p in doc.paragraphs if p.style.name == "Para Equation"]
+    assert len(eq_paras) == 2
+    for para in eq_paras:
+        assert para._p.xpath(".//w:noBreakHyphen"), "Equation number hyphen must be non-breaking"

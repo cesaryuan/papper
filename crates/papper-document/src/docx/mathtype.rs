@@ -144,6 +144,8 @@ pub(super) fn convert_package(
                 let image_rid = format!("rId{rid}");
                 let ole_rid = format!("rId{}", rid + 1);
                 rid += 2;
+                let (width_pt, _) = wmf_size(&equation.wmf)?;
+                warn_if_display_equation_overflows(&document, &styles, binding, index, width_pt);
                 let object = object_run(
                     &equation,
                     &image_rid,
@@ -224,6 +226,172 @@ pub(super) fn log_conversion(report: &MathTypeConversionResult) {
         "[mathtype] converted={}, retained={}, cache hits={}",
         report.converted, report.failures, report.cache_hits
     );
+}
+
+/// Warn when a centered display equation is wide enough to push its equation number onto a new line.
+fn warn_if_display_equation_overflows(
+    document: &Element,
+    styles: &Element,
+    binding: &Binding,
+    index: usize,
+    width_pt: f64,
+) {
+    if binding.style != "display" {
+        return;
+    }
+    let Some((center_pt, right_pt, label)) = display_equation_context(document, styles, &binding.math)
+    else {
+        return;
+    };
+    if !label.is_empty() {
+        let font_pt = binding.size.unwrap_or(11.0);
+        let label_pt = estimate_label_width_pt(&label, font_pt);
+        // Reserve a small minimum tab gap so near-collision formulas also surface a warning.
+        let gap_pt = 4.0;
+        let eq_right_pt = (center_pt + width_pt / 2.0).max(width_pt);
+        if right_pt - eq_right_pt < label_pt + gap_pt {
+            let safe_limit_pt = (2.0 * (right_pt - center_pt - label_pt - gap_pt)).max(0.0);
+            eprintln!(
+                "[WARN] Display equation {} (#{index}) is {:.1}pt wide (safe centered limit {:.1}pt in {:.1}pt text width); its equation number may wrap to a new line - consider splitting or shortening the equation",
+                label, width_pt, safe_limit_pt, right_pt
+            );
+        }
+    } else if width_pt > right_pt {
+        eprintln!(
+            "[WARN] Display equation #{index} is {:.1}pt wide and exceeds the {:.1}pt text width - consider splitting or shortening the equation",
+            width_pt, right_pt
+        );
+    }
+}
+
+/// Resolve the Para Equation tab geometry and trailing equation number for a top-level display math path.
+fn display_equation_context(
+    document: &Element,
+    styles: &Element,
+    math_path: &[usize],
+) -> Option<(f64, f64, String)> {
+    let style = styles.elements().find(|style| {
+        style.child("w:name").and_then(|name| name.attr("w:val")) == Some("Para Equation")
+    })?;
+    let style_id = style.attr("w:styleId")?;
+    // A top-level body paragraph sits at path [body_idx, para_idx, ...].
+    if math_path.len() < 2 {
+        return None;
+    }
+    let Node::Element(body) = document.children.get(math_path[0])? else {
+        return None;
+    };
+    if body.name != "w:body" {
+        return None;
+    }
+    let para_idx = math_path[1];
+    let Node::Element(paragraph) = body.children.get(para_idx)? else {
+        return None;
+    };
+    if paragraph.name != "w:p" || super::formatting::paragraph_style(paragraph) != Some(style_id) {
+        return None;
+    }
+    let tabs = style
+        .child("w:pPr")
+        .and_then(|ppr| ppr.child("w:tabs"));
+    let tab_pos = |kind: &str| {
+        tabs.and_then(|t| {
+            t.elements()
+                .find(|tab| tab.name == "w:tab" && tab.attr("w:val") == Some(kind))
+                .and_then(|tab| tab.attr("w:pos"))
+                .and_then(|raw| raw.parse::<f64>().ok())
+                .map(|twips| twips / 20.0)
+        })
+    };
+    let section_width = section_text_width_pt(body, para_idx);
+    let right_pt = match (tab_pos("right"), section_width) {
+        (Some(tab), Some(sec)) => tab.min(sec),
+        (Some(tab), None) => tab,
+        (None, Some(sec)) => sec,
+        (None, None) => return None,
+    };
+    let center_pt = tab_pos("center")
+        .map(|tab| tab.min(right_pt / 2.0))
+        .unwrap_or(right_pt / 2.0);
+    let label = trailing_equation_label(paragraph);
+    Some((center_pt, right_pt, label))
+}
+
+/// Read the active section's text width in points for a child of `w:body`.
+fn section_text_width_pt(body: &Element, para_idx: usize) -> Option<f64> {
+    let sect_pr = body.children[para_idx..]
+        .iter()
+        .find_map(|node| {
+            let Node::Element(el) = node else {
+                return None;
+            };
+            if el.name == "w:sectPr" {
+                Some(el)
+            } else if el.name == "w:p" {
+                el.child("w:pPr").and_then(|ppr| ppr.child("w:sectPr"))
+            } else {
+                None
+            }
+        })?;
+    let width = sect_pr
+        .child("w:pgSz")
+        .and_then(|sz| sz.attr("w:w"))
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(11906.0);
+    let margins = sect_pr.child("w:pgMar");
+    let left = margins
+        .and_then(|m| m.attr("w:left"))
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(1080.0);
+    let right = margins
+        .and_then(|m| m.attr("w:right"))
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(1080.0);
+    let text = (width - left - right) / 20.0;
+    (text > 0.0).then_some(text)
+}
+
+/// Collect visible equation-number text after the last tab stop, skipping field instructions.
+fn trailing_equation_label(paragraph: &Element) -> String {
+    let Some(last_tab) = paragraph
+        .children
+        .iter()
+        .rposition(|node| matches!(node, Node::Element(el) if el.contains("w:tab")))
+    else {
+        return String::new();
+    };
+    let mut out = String::new();
+    for node in &paragraph.children[last_tab + 1..] {
+        if let Node::Element(el) = node {
+            el.visit(&mut |child| {
+                if child.name == "w:t" {
+                    let text = child.direct_text();
+                    if !text.starts_with(MARKER) {
+                        out.push_str(&text);
+                    }
+                } else if child.name == "w:noBreakHyphen" {
+                    out.push('-');
+                }
+            });
+        }
+    }
+    out.trim().to_owned()
+}
+
+/// Estimate rendered label width in points for proportional Latin/CJK equation numbers.
+fn estimate_label_width_pt(label: &str, font_pt: f64) -> f64 {
+    label
+        .chars()
+        .map(|ch| {
+            let ratio = match ch {
+                '(' | ')' | '[' | ']' | '-' | '\u{2011}' | '.' | ',' | ' ' => 0.34,
+                '0'..='9' => 0.50,
+                c if c.is_ascii() => 0.52,
+                _ => 1.0,
+            };
+            ratio * font_pt
+        })
+        .sum()
 }
 
 /// Recover display layout after reply resolution rewrites numbered math as inline.

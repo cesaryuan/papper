@@ -590,7 +590,7 @@ function Pandoc(document)
       -- Convert does not import arbitrary Word styles, so their STYLEREF targets
       -- would disappear on rebuild and Word would replace the cached title with an error.
       return pandoc.write(pandoc.Pandoc({pandoc.Para {pandoc.Str(resolved)}}),
-        'markdown', {wrap_text='none'}):gsub('\n+$', ''), true
+        'markdown-smart', {wrap_text='none'}):gsub('\n+$', ''), true
     end
     story = fields.prepare(story, true, function(fragment) return marker({inline=fragment}) end,
       nil, recover_style_ref)

@@ -1257,3 +1257,68 @@ def test_convert_detects_uniformly_centered_heading_levels_and_rebuilds(
     rebuilt_en = Document(en_rebuilt)
     assert rebuilt_en.styles["Heading 1"].paragraph_format.alignment == WD_ALIGN_PARAGRAPH.CENTER
     assert rebuilt_en.styles["Heading 2"].paragraph_format.alignment != WD_ALIGN_PARAGRAPH.CENTER
+
+
+def test_convert_preserves_chinese_quotes_borderless_tables_and_declaration_sheet(
+    tmp_path: Path, rust_executable: Path,
+) -> None:
+    """Keep CJK curly quotes paired, borderless back-matter grids borderless, and declaration sheets formatted."""
+    doc = Document()
+    doc.styles["Normal"].paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    doc.add_heading("绪 论", level=1)
+    body_p = doc.add_paragraph("本文提出使用“扰乱单位阵”和“三好学生”等中文引号示例，用于验证弯引号配对。")
+    body_p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    bordered = doc.add_table(rows=1, cols=2)
+    bordered.style = "Table Grid"
+    bordered.cell(0, 0).text = "项目"
+    bordered.cell(0, 1).text = "数值"
+
+    # Standalone declaration sheet with blank-line spacing, centered subheading, and right-aligned signature line.
+    doc.add_section(WD_SECTION_START.NEW_PAGE)
+    doc.add_heading("学位论文原创性声明和使用权限", level=1)
+    doc.add_paragraph()
+    sub = doc.add_paragraph()
+    sub_run = sub.add_run("学位论文原创性声明")
+    sub_run.font.size = Pt(15)
+    doc.add_paragraph()
+    decl_body = doc.add_paragraph("本人郑重声明：此处所提交的学位论文为独立研究工作所取得的成果。")
+    decl_body.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    doc.add_paragraph()
+    sig = doc.add_paragraph("作者签名：        日期：    年  月  日")
+    sig.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    sig.paragraph_format.left_indent = Pt(105)
+    doc.add_paragraph()
+
+    # Back-matter section with a captionless borderless layout table (e.g. resume education table).
+    doc.add_section(WD_SECTION_START.NEW_PAGE)
+    doc.add_heading("个人简历", level=1)
+    resume_tbl = doc.add_table(rows=1, cols=2)
+    resume_tbl.cell(0, 0).text = "2019.09 - 2026.03"
+    resume_tbl.cell(0, 1).text = "哈尔滨工业大学"
+
+    source = tmp_path / "thesis_snippet.docx"
+    doc.save(source)
+    out = tmp_path / "out"
+    run_papper(rust_executable, tmp_path, "convert", str(source), "-o", str(out))
+    md = (out / "thesis_snippet.md").read_text(encoding="utf-8")
+    assert "“扰乱单位阵”" in md and "“三好学生”" in md
+    assert "> 作者签名" not in md
+
+    rebuilt_path = out / "rebuilt.docx"
+    run_papper(rust_executable, out, "build", "docx", "thesis_snippet.md", "--no-mathtype", "-o", str(rebuilt_path))
+    rebuilt = Document(rebuilt_path)
+
+    quote_para = next(p for p in rebuilt.paragraphs if "扰乱单位阵" in p.text)
+    assert quote_para.text.count("“") == 2 and quote_para.text.count("”") == 2
+
+    sub_p = next(p for p in rebuilt.paragraphs if p.text == "学位论文原创性声明")
+    assert sub_p.alignment == WD_ALIGN_PARAGRAPH.CENTER
+    assert sub_p.runs[0].font.size == Pt(15)
+    assert sub_p.paragraph_format.space_before is not None and sub_p.paragraph_format.space_before > Pt(0)
+
+    sig_p = next(p for p in rebuilt.paragraphs if p.text.startswith("作者签名："))
+    assert sig_p.alignment == WD_ALIGN_PARAGRAPH.RIGHT
+    assert "\u00a0\u00a0" in sig_p.text
+
+    assert rebuilt.tables[0].style.name != "TableNoBorder"
+    assert rebuilt.tables[1].style.name == "TableNoBorder"

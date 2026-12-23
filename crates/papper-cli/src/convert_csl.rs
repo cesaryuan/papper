@@ -85,16 +85,17 @@ impl Preferences {
     }
 }
 
-/// Resolve local modifications first, then cached or public styles and their parent chain.
+/// Resolve local modifications first, then bundled, cached, or public styles and their parent chain.
 struct CslResolver {
     directories: Vec<PathBuf>,
+    bundled_dir: Option<PathBuf>,
     cache: PathBuf,
     offline: bool,
 }
 
 impl CslResolver {
     /// Discover Zotero's configured and default data locations without opening its database.
-    fn new(data_dir: Option<&Path>, offline: bool) -> Self {
+    fn new(data_dir: Option<&Path>, bundled_dir: Option<&Path>, offline: bool) -> Self {
         let mut directories = Vec::new();
         if let Some(data) = data_dir {
             directories.push(data.join("styles"));
@@ -123,6 +124,7 @@ impl CslResolver {
         directories.extend(hidden);
         Self {
             directories,
+            bundled_dir: bundled_dir.map(Path::to_path_buf),
             cache: home_dir().join("cache/csl"),
             offline,
         }
@@ -198,32 +200,49 @@ impl CslResolver {
         }
     }
 
-    /// Find an installed style by its embedded ID, including files renamed or edited by users.
-    fn local(&self, id: &str) -> Option<String> {
-        for directory in &self.directories {
-            let Ok(entries) = std::fs::read_dir(directory) else {
-                continue;
-            };
-            let mut paths: Vec<_> = entries
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|path| {
-                    path.extension()
-                        .is_some_and(|extension| extension.eq_ignore_ascii_case("csl"))
-                })
-                .collect();
-            paths.sort();
-            for path in paths {
-                if let Ok(text) = std::fs::read_to_string(&path)
-                    && Self::style_id(&text)
-                        .is_ok_and(|found| Self::identity(&found) == Self::identity(id))
-                {
-                    println!("[convert] Using local CSL {}", path.display());
-                    return Some(text);
-                }
+    /// Scan one directory for a CSL file matching the normalized style ID.
+    fn scan_directory(directory: &Path, id: &str) -> Option<(PathBuf, String)> {
+        let entries = std::fs::read_dir(directory).ok()?;
+        let mut paths: Vec<_> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("csl"))
+            })
+            .collect();
+        paths.sort();
+        for path in paths {
+            if let Ok(text) = std::fs::read_to_string(&path)
+                && Self::style_id(&text)
+                    .is_ok_and(|found| Self::identity(&found) == Self::identity(id))
+            {
+                return Some((path, text));
             }
         }
         None
+    }
+
+    /// Find an installed style by its embedded ID, including files renamed or edited by users.
+    fn local(&self, id: &str) -> Option<String> {
+        for directory in &self.directories {
+            if let Some((path, text)) = Self::scan_directory(directory, id) {
+                println!("[convert] Using local CSL {}", path.display());
+                return Some(text);
+            }
+        }
+        None
+    }
+
+    /// Fall back to Papper's bundled CSL files when a style ID matches locally shipped defaults.
+    fn bundled(&self, id: &str) -> Option<String> {
+        let directory = self.bundled_dir.as_deref()?;
+        let (path, text) = Self::scan_directory(directory, id)?;
+        println!(
+            "[convert] Using bundled CSL {}; the DOCX does not identify its original revision",
+            path.display()
+        );
+        Some(text)
     }
 
     /// Map only public repository identities to filenames; never fetch arbitrary document URLs.
@@ -245,6 +264,9 @@ impl CslResolver {
     /// Obtain a complete style without letting damaged cache entries override a local copy.
     fn load(&self, id: &str) -> Result<String> {
         if let Some(text) = self.local(id) {
+            return Ok(text);
+        }
+        if let Some(text) = self.bundled(id) {
             return Ok(text);
         }
         let key: String = Sha256::digest(Self::identity(id).as_bytes())
@@ -370,13 +392,14 @@ impl RestoredCsl {
         source: &Path,
         output: &Path,
         data_dir: Option<&Path>,
+        bundled_dir: Option<&Path>,
         offline: bool,
     ) -> Result<Option<Self>> {
         let Some(preferences) = Preferences::read(source)? else {
             return Ok(None);
         };
         println!("[convert] Zotero CSL identity: {}", preferences.id);
-        let resolver = CslResolver::new(data_dir, offline);
+        let resolver = CslResolver::new(data_dir, bundled_dir, offline);
         let csl = match resolver
             .resolve(&preferences.id, &mut HashSet::new())
             .and_then(|text| CslResolver::with_locale(&text, preferences.locale.as_deref()))
