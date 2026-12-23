@@ -25,6 +25,10 @@ const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
 // tight glyph-like sidebearing next to English, spaces, and punctuation.
 const INLINE_CJK_SIDE_PADDING_EM: f64 = 0.25;
 const INLINE_DEFAULT_SIDE_PADDING_EM: f64 = 0.0625;
+// Match MathType's built-in top/bottom canvas margin on display equations so
+// formulas do not crowd adjacent paragraphs; symmetric padding keeps the
+// formula vertically centered with right-aligned equation numbers.
+const DISPLAY_VERTICAL_PADDING_EM: f64 = 0.25;
 
 /// Report partial conversion explicitly while retaining every unsuccessful OMML equation.
 #[derive(Debug, Default)]
@@ -139,7 +143,7 @@ pub(super) fn convert_package(
         replacements.insert(binding.marker.clone(), None);
         match generator.generate(binding, index) {
             Ok(mut equation) => {
-                adjust_inline_side_padding(&document, binding, &mut equation)?;
+                adjust_equation_padding(&document, binding, &mut equation)?;
                 let image_name = format!("word/media/mathtype_formula_{index}.wmf");
                 let ole_name = format!("word/embeddings/mathtype_formula_{index}.bin");
                 ensure!(
@@ -626,38 +630,48 @@ fn object_run(
     Ok(run)
 }
 
-/// Apply independent left/right WMF margins based on whether each adjacent
-/// visible neighbor in the paragraph is a CJK character requiring auto-spacing.
-fn adjust_inline_side_padding(
+/// Apply Word-specific transparent WMF padding: asymmetric CJK/non-CJK horizontal
+/// margins for inline formulas, and symmetric top/bottom margins for display formulas.
+fn adjust_equation_padding(
     document: &Element,
     binding: &Binding,
     equation: &mut Equation,
 ) -> Result<()> {
-    if binding.style != "inline"
-        || equation.metadata["renderer"]["wmf_geometry"].as_str() != Some("flattened-svg-paths")
-    {
+    if equation.metadata["renderer"]["wmf_geometry"].as_str() != Some("flattened-svg-paths") {
         return Ok(());
     }
-    let (left_cjk, right_cjk) = inline_cjk_neighbors(document, &binding.math);
     let font_pt = binding
         .size
         .or_else(|| equation.metadata["renderer"]["font_size_pt"].as_f64())
         .filter(|size| size.is_finite() && *size > 0.0)
         .unwrap_or(12.0);
-    let left_pt = font_pt
-        * if left_cjk {
-            INLINE_CJK_SIDE_PADDING_EM
-        } else {
-            INLINE_DEFAULT_SIDE_PADDING_EM
-        };
-    let right_pt = font_pt
-        * if right_cjk {
-            INLINE_CJK_SIDE_PADDING_EM
-        } else {
-            INLINE_DEFAULT_SIDE_PADDING_EM
-        };
-    equation.wmf =
-        papper_platform::native::adjust_wmf_horizontal_padding(&equation.wmf, left_pt, right_pt)?;
+    if binding.style == "inline" {
+        let (left_cjk, right_cjk) = inline_cjk_neighbors(document, &binding.math);
+        let left_pt = font_pt
+            * if left_cjk {
+                INLINE_CJK_SIDE_PADDING_EM
+            } else {
+                INLINE_DEFAULT_SIDE_PADDING_EM
+            };
+        let right_pt = font_pt
+            * if right_cjk {
+                INLINE_CJK_SIDE_PADDING_EM
+            } else {
+                INLINE_DEFAULT_SIDE_PADDING_EM
+            };
+        equation.wmf = papper_platform::native::adjust_wmf_horizontal_padding(
+            &equation.wmf,
+            left_pt,
+            right_pt,
+        )?;
+    } else if binding.style == "display" {
+        let vertical_pt = font_pt * DISPLAY_VERTICAL_PADDING_EM;
+        equation.wmf = papper_platform::native::adjust_wmf_vertical_padding(
+            &equation.wmf,
+            vertical_pt,
+            vertical_pt,
+        )?;
+    }
     Ok(())
 }
 
@@ -888,9 +902,9 @@ mod tests {
         let mut cjk_both = make_eq();
         let mut cjk_left = make_eq();
         let mut non_cjk = make_eq();
-        adjust_inline_side_padding(&doc, &found[1], &mut cjk_both)?;
-        adjust_inline_side_padding(&doc, &found[0], &mut cjk_left)?;
-        adjust_inline_side_padding(&doc, &found[4], &mut non_cjk)?;
+        adjust_equation_padding(&doc, &found[1], &mut cjk_both)?;
+        adjust_equation_padding(&doc, &found[0], &mut cjk_left)?;
+        adjust_equation_padding(&doc, &found[4], &mut non_cjk)?;
         let (w_both, _) = wmf_size(&cjk_both.wmf)?;
         let (w_left, _) = wmf_size(&cjk_left.wmf)?;
         let (w_none, _) = wmf_size(&non_cjk.wmf)?;
@@ -901,6 +915,38 @@ mod tests {
         assert!(
             ((w_left - w_none) - 2.25).abs() < 0.06,
             "left-only CJK should add 2.25pt over non-CJK: left={w_left}, none={w_none}"
+        );
+        // Verify display equations gain symmetric 0.25em (3.0pt at 12pt) top/bottom padding.
+        let disp_preview = papper_platform::native::render_wmf(
+            r"Q_j = W_q^{(j)} x_i",
+            papper_platform::native::WmfRenderOptions {
+                svg_backend: papper_platform::native::SvgBackend::Typst,
+                formula_style: papper_platform::native::FormulaStyle::Display,
+                font_size_pt: 12.0,
+            },
+            papper_platform::native::MathFontSelection::default(),
+        )?;
+        let disp_meta: serde_json::Value = serde_json::from_slice(&disp_preview.metadata_json)?;
+        let (orig_dw, orig_dh) = wmf_size(&disp_preview.wmf)?;
+        let mut disp_eq = Equation {
+            ole: Vec::new(),
+            wmf: disp_preview.wmf,
+            metadata: disp_meta,
+            cache_hit: false,
+        };
+        let disp_binding = Binding {
+            latex: r"Q_j = W_q^{(j)} x_i".into(),
+            style: "display".into(),
+            marker: Vec::new(),
+            math: Vec::new(),
+            size: Some(12.0),
+        };
+        adjust_equation_padding(&doc, &disp_binding, &mut disp_eq)?;
+        let (adj_dw, adj_dh) = wmf_size(&disp_eq.wmf)?;
+        assert!((adj_dw - orig_dw).abs() < 1e-6);
+        assert!(
+            adj_dh >= orig_dh + 4.5,
+            "display equation should gain ~5pt total vertical breathing room: orig={orig_dh}, adj={adj_dh}"
         );
         Ok(())
     }

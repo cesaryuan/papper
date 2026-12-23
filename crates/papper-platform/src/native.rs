@@ -60,6 +60,15 @@ pub fn adjust_wmf_horizontal_padding(
     conversion_result(|| latex2wmf::adjust_wmf_horizontal_padding(wmf, left_pt, right_pt))
 }
 
+/// Adjust top and bottom transparent margins of a flattened-path placeable WMF.
+pub fn adjust_wmf_vertical_padding(
+    wmf: &[u8],
+    top_pt: f64,
+    bottom_pt: f64,
+) -> Result<Vec<u8>> {
+    conversion_result(|| latex2wmf::adjust_wmf_vertical_padding(wmf, top_pt, bottom_pt))
+}
+
 /// Recover source TeX from OLE, then retain structural fallback for source-free equations.
 pub fn ole_to_latex(ole: &[u8]) -> Result<String> {
     conversion_result(|| mathtype_rust::decode_ole(ole, mathtype_rust::DecodeMode::Auto))
