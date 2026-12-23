@@ -105,6 +105,14 @@
           "format": {"description": "页码格式，默认跟随当前节；decimal 为阿拉伯数字，upper/lowerRoman 为罗马数字，upper/lowerLetter 为字母；也接受对应的 Word 域格式名称", "valueType": "string", "values": ["decimal", "upperRoman", "lowerRoman", "upperLetter", "lowerLetter", "decimalEnclosedDash", "ordinal", "cardinalText", "ordinalText", "hex", "Arabic", "ROMAN", "roman", "ALPHABETIC", "alphabetic", "ArabicDash", "Ordinal", "CardText", "OrdText", "Hex"]}
         }
       },
+      "pageRef": {
+        "description": "引用指定目标（标题、图表或书签）所在页码；生成可在 Word 中更新的 PAGEREF 域",
+        "properties": {
+          "target": {"description": "必填，目标元素的 ID（如 sec:intro 或 #sec:intro）", "valueType": "string", "suggestions": ["sec:intro"]},
+          "result": {"description": "Word 更新域之前显示的初始页码文本，默认 1", "valueType": "string", "suggestions": ["1", "I"]},
+          "link": {"description": "是否生成可点击的内部跳转超链接（\\h 开关），默认 true", "valueType": "boolean", "values": ["true", "false"]}
+        }
+      },
       "date": {
         "description": "插入 Word DATE 日期域；可用于正文、页眉或页脚",
         "aliases": ["currentDate"],

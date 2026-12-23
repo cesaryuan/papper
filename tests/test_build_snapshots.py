@@ -71,6 +71,7 @@ CASES = {
         ROOT / "tests" / "snapshot_cases" / "where_comments", "where_comments.md",
     ),
     "equation_terms": (CASE_ROOT / "equation_terms", "equation_terms.md"),
+    "manual_toc": (CASE_ROOT / "manual_toc", "manual_toc.md"),
     "svg_rasterization": (
         ROOT / "tests" / "snapshot_cases" / "svg_rasterization", "svg_rasterization.md",
     ),
@@ -162,7 +163,7 @@ def test_build_output_matches_snapshot(
         if target == "html"
         else canonical_docx(
             output, repository_root=ROOT, project_dir=tmp_path,
-            normalize_native_crossrefs=native_crossrefs or case_name == "docx_directives",
+            normalize_native_crossrefs=native_crossrefs or case_name in {"docx_directives", "manual_toc"},
         )
     )
     # Resolve from the checked-in case, even when inputs were copied to tmp_path.

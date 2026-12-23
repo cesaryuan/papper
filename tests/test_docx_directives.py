@@ -33,7 +33,7 @@ def test_exported_directive_choices_render_through_the_public_cli(tmp_path: Path
     page_fields = 0
     for kind, variant in element["variants"].items():
         for spelling in [kind, *variant.get("aliases", [])]:
-            required = ' instruction="PAGE"' if kind == "field" else ""
+            required = ' instruction="PAGE"' if kind == "field" else (' target="sec:intro"' if kind == "pageRef" else "")
             directives.append(f'[]{{t="{spelling}"{required}}}')
             page_fields += kind == "pageNum"
         for key, field in variant["properties"].items():
@@ -41,6 +41,8 @@ def test_exported_directive_choices_render_through_the_public_cli(tmp_path: Path
                 attributes = {element["discriminator"]: kind, key: value}
                 if kind == "field":
                     attributes.setdefault("instruction", "PAGE")
+                if kind == "pageRef":
+                    attributes.setdefault("target", "sec:intro")
                 # Alignment is meaningful only alongside an independent story.
                 if kind == "sectionBreak" and key in {"headerAlignment", "footerAlignment"}:
                     attributes[key.removesuffix("Alignment")] = "Story"
@@ -48,7 +50,10 @@ def test_exported_directive_choices_render_through_the_public_cli(tmp_path: Path
                 directives.append(f"[]{{{authored}}}")
                 page_fields += kind == "pageNum"
     source = tmp_path / "choices.md"
-    source.write_text("---\npapperSettings:\n  mathtype: false\n---\n\n" + "\n\n".join(directives), encoding="utf-8")
+    source.write_text(
+        "---\npapperSettings:\n  mathtype: false\n---\n\n# Intro {#sec:intro}\n\n" + "\n\n".join(directives),
+        encoding="utf-8",
+    )
     output = tmp_path / "choices.docx"
     result = build_insertions(rust_executable, source, output)
     assert result.returncode == 0, result.stdout + result.stderr

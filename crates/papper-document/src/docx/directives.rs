@@ -6,7 +6,9 @@ use super::package::Package;
 use super::xml::{Element, Node};
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+const MANUAL_TOC_MARKER: &str = "PMT_MANUAL_TOC:";
 
 /// Consume layout requests even when optional DOCX formatting is disabled.
 pub(super) fn apply(
@@ -22,6 +24,9 @@ pub(super) fn apply(
         if element.name == "w:r" {
             let text = element.text();
             changed |= text.starts_with("PMT_FOOTER_PAGE:") || text.starts_with("PMT_DOCX_FIELD:");
+            if text.starts_with(MANUAL_TOC_MARKER) {
+                has_directory = true;
+            }
         }
         if element.name == "w:p"
             && let Some(raw) = element.text().strip_prefix("PMT_DOCX_SECTION:")
@@ -118,6 +123,9 @@ pub(super) fn apply(
             }
         }
         sections(package, document, &records, &stories)?;
+        changed = true;
+    }
+    if finalize_manual_toc(document, styles)? {
         changed = true;
     }
     if has_directory {
@@ -463,4 +471,212 @@ fn insert_story_reference(section: &mut Element, reference: Element, kind: &str)
     let index = section.children.iter().take_while(|node| matches!(node,
         Node::Element(element) if element.name == "w:headerReference" || (kind == "footer" && element.name == "w:footerReference"))).count();
     section.children.insert(index, Node::Element(reference));
+}
+
+/// Extract text area width in twips from a section properties element.
+fn section_text_width(sect_pr: &Element) -> Option<i64> {
+    let width = sect_pr
+        .child("w:pgSz")
+        .and_then(|size| size.attr("w:w"))
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(11906);
+    let left = sect_pr
+        .child("w:pgMar")
+        .and_then(|margin| margin.attr("w:left"))
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(1080);
+    let right = sect_pr
+        .child("w:pgMar")
+        .and_then(|margin| margin.attr("w:right"))
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(1080);
+    let available = width - left - right;
+    (available > 0).then_some(available)
+}
+
+/// Collect inherited non-clear tab positions along a paragraph style's basedOn chain.
+fn inherited_tab_positions(styles: &Element, style_id: Option<&str>) -> BTreeSet<i64> {
+    let mut positions = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    let mut current = style_id.map(str::to_owned);
+    while let Some(id) = current {
+        if !visited.insert(id.clone()) {
+            break;
+        }
+        let Some(style) = styles
+            .elements()
+            .find(|el| el.name == "w:style" && el.attr("w:styleId") == Some(id.as_str()))
+        else {
+            break;
+        };
+        if let Some(tabs) = style.child("w:pPr").and_then(|ppr| ppr.child("w:tabs")) {
+            for tab in tabs.elements().filter(|el| el.name == "w:tab") {
+                if tab.attr("w:val") != Some("clear")
+                    && let Some(pos) = tab.attr("w:pos").and_then(|v| v.parse::<i64>().ok())
+                {
+                    positions.insert(pos);
+                }
+            }
+        }
+        current = style
+            .child("w:basedOn")
+            .and_then(|base| base.attr("w:val"))
+            .map(str::to_owned);
+    }
+    positions
+}
+
+/// Return whether a node is an internal vanished marker or bookmark that must stay directly under w:p.
+fn keep_outside_hyperlink(node: &Node) -> bool {
+    let Node::Element(element) = node else {
+        return false;
+    };
+    if matches!(
+        element.name.as_str(),
+        "w:pPr" | "w:bookmarkStart" | "w:bookmarkEnd"
+    ) {
+        return true;
+    }
+    if element.name == "w:r"
+        && element
+            .child("w:rPr")
+            .is_some_and(|properties| properties.child("w:vanish").is_some())
+    {
+        let text = element.text();
+        return text.starts_with("PMT_PARAGRAPH_FORMAT:") || text.starts_with("PMT_PAPPER_WARNING:");
+    }
+    false
+}
+
+/// Finalize manual-toc paragraphs with section-exact right tab stops and optional internal hyperlinks.
+fn finalize_manual_toc(document: &mut Element, styles: &Element) -> Result<bool> {
+    let Some(body) = document.child_mut("w:body") else {
+        return Ok(false);
+    };
+    let final_width = body
+        .child("w:sectPr")
+        .and_then(section_text_width)
+        .unwrap_or(11906 - 2160);
+    // Compute the effective text width of each top-level body child's enclosing section.
+    let mut widths = vec![final_width; body.children.len()];
+    let mut current_width = final_width;
+    for index in (0..body.children.len()).rev() {
+        if let Node::Element(element) = &body.children[index]
+            && element.name == "w:p"
+            && let Some(sect_pr) = element.child("w:pPr").and_then(|ppr| ppr.child("w:sectPr"))
+            && let Some(width) = section_text_width(sect_pr)
+        {
+            current_width = width;
+        }
+        widths[index] = current_width;
+    }
+
+    let mut changed = false;
+    let mut parse_error: Option<anyhow::Error> = None;
+    for (index, node) in body.children.iter_mut().enumerate() {
+        let Node::Element(element) = node else {
+            continue;
+        };
+        let text_width = widths[index];
+        element.visit_mut(&mut |paragraph| {
+            if paragraph.name != "w:p" || parse_error.is_some() {
+                return;
+            }
+            let marker = paragraph
+                .children
+                .iter()
+                .enumerate()
+                .find_map(|(pos, child)| {
+                    if let Node::Element(run) = child
+                        && run.name == "w:r"
+                        && run
+                            .child("w:rPr")
+                            .is_some_and(|p| p.child("w:vanish").is_some())
+                    {
+                        return run
+                            .text()
+                            .strip_prefix(MANUAL_TOC_MARKER)
+                            .map(|payload| (pos, payload.to_owned()));
+                    }
+                    None
+                });
+            let Some((marker_index, payload)) = marker else {
+                return;
+            };
+            let record: Value = match serde_json::from_str(&payload) {
+                Ok(value) => value,
+                Err(error) => {
+                    parse_error = Some(anyhow::Error::new(error).context("Invalid manual-toc marker"));
+                    return;
+                }
+            };
+            paragraph.children.remove(marker_index);
+
+            // Prevent TOC 1..9 styles based on Heading 1..9 from appearing in Word's
+            // Navigation Pane, being re-indexed by an automatic TOC field, or inheriting
+            // centered Heading 1 alignment on wrapped multi-line entries.
+            // Do NOT set a direct w:numPr on the paragraph: Word resets inherited TOC 2..9
+            // left indentation when a paragraph carries direct numId=0 (TOC styles already set it).
+            {
+                let ppr = paragraph.word("w:pPr");
+                ppr.word("w:outlineLvl").set("w:val", "9");
+                ppr.word("w:jc").set("w:val", "left");
+            }
+
+            if record["tab"].as_bool() == Some(true) {
+                let style_id = paragraph
+                    .child("w:pPr")
+                    .and_then(|ppr| ppr.child("w:pStyle"))
+                    .and_then(|style| style.attr("w:val"))
+                    .map(str::to_owned);
+                let inherited = inherited_tab_positions(styles, style_id.as_deref());
+                let ppr = paragraph.word("w:pPr");
+                ppr.remove("w:tabs");
+                let tabs = ppr.word("w:tabs");
+                for pos in inherited.into_iter().filter(|pos| *pos != text_width) {
+                    tabs.push(Element::with_attrs(
+                        "w:tab",
+                        &[("w:val", "clear"), ("w:pos", &pos.to_string())],
+                    ));
+                }
+                let mut tab = Element::with_attrs(
+                    "w:tab",
+                    &[("w:val", "right"), ("w:pos", &text_width.to_string())],
+                );
+                if let Some(leader) = record["leader"].as_str()
+                    && leader != "none"
+                {
+                    tab.set("w:leader", leader);
+                }
+                tabs.push(tab);
+            }
+
+            if let Some(anchor) = record["anchor"].as_str().filter(|value| !value.is_empty()) {
+                let existing = std::mem::take(&mut paragraph.children);
+                let mut outer = Vec::with_capacity(existing.len());
+                let mut inner = Vec::new();
+                for child in existing {
+                    if keep_outside_hyperlink(&child) {
+                        outer.push(child);
+                    } else {
+                        inner.push(child);
+                    }
+                }
+                if !inner.is_empty() {
+                    let mut hyperlink = Element::with_attrs(
+                        "w:hyperlink",
+                        &[("w:anchor", anchor), ("w:history", "1")],
+                    );
+                    hyperlink.children = inner;
+                    outer.push(Node::Element(hyperlink));
+                }
+                paragraph.children = outer;
+            }
+            changed = true;
+        });
+    }
+    if let Some(error) = parse_error {
+        return Err(error);
+    }
+    Ok(changed)
 }

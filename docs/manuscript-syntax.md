@@ -562,6 +562,73 @@ right-click the directory in desktop Word and choose **Update Field**, then
 numbers again after pagination. Other viewers may require a manual update or
 may lack support for Word fields.
 
+### Manual Table of Contents
+
+Use a `.manual-toc` fenced block when you want to author every directory entry
+yourself—for example, a hand-translated English table of contents in a Chinese
+thesis—while keeping page numbers dynamically synchronized with the manuscript
+in Word.
+
+Write a nested bullet list inside `::: {.manual-toc}` to express levels 1
+through 9. Link each entry to the target heading or anchored element (`#id`) so
+DOCX generates an updatable right-aligned page number for that target:
+
+```markdown
+# Contents {.unnumbered}
+
+::: {.manual-toc}
+- [Abstract (in Chinese)](#sec:zh-abstract){page="I"}
+- [Abstract (in English)](#sec:en-abstract){page="III"}
+- [Chapter 1 Introduction](#sec:intro)
+  - [1.1 Background and Significance](#sec:background)
+    - [1.1.1 Structural Health Monitoring](#sec:shm)
+- [Appendix A Dataset]{page="152"}
+- Part I Foundations
+:::
+```
+
+Four entry forms are supported:
+
+- **Dynamic linked entry**: `[Title](#target)` (optional `{page="I"}` sets the
+  initial cached page display before Word updates fields; defaults to `1`).
+  Inline formatting such as emphasis and math inside the title is preserved.
+- **Inline `pageRef` entry**: `Title []{t="pageRef" target="sec:intro"}` is also
+  accepted as an equivalent dynamic entry.
+- **Static page entry**: `[Title]{page="152"}` renders the entry with a right-aligned
+  leader and fixed page text without linking to a manuscript target.
+- **Plain entry**: `Part I Foundations` renders the entry text without a leader
+  or page number.
+
+| Option | Default and effect |
+| --- | --- |
+| `title` | Omitted or `""`: no automatic heading is added. Supply text such as `title="Contents"` to emit a directory title using the `TOC Heading` style. |
+| `leader` | `dot` (dotted leader); also accepts `hyphen`, `underscore`, and `none`. |
+| `link` | `true`: entries with a target are clickable internal hyperlinks in DOCX. Set `link="false"` on the block or an individual entry link to disable click navigation while keeping dynamic page numbers. |
+
+In DOCX, levels 1 through 9 use Word's `TOC 1` through `TOC 9` styles, so
+settings under `docxStyle` apply automatically. The right-aligned tab stop
+adapts to the enclosing section's text width. Because `.manual-toc` is a fenced
+Div, you can also attach local paragraph formatting attributes such as
+`font-west="Times New Roman"` or `line="1.25"` on the block to style an English
+directory independently of the Chinese directory.
+
+Each linked page number respects the target section's `pageFormat` (such as
+Roman front matter and decimal chapters). In desktop Word, select the manual
+directory (or press `Ctrl+A`) and press `F9` to recalculate all page numbers
+after pagination changes. If a linked `#target` does not exist in the
+manuscript, the DOCX build emits a warning and attaches a review comment by
+**Papper** on that entry instead of failing the build.
+
+In HTML, `.manual-toc` renders as a clean nested list of clickable internal
+links without page numbers. In LaTeX, it renders indented entries with dotted
+leaders and `\pageref{...}`.
+
+`papper convert` automatically recognizes contiguous static or previously
+exported `TOC 1`–`TOC 9` directories and restores them to `::: {.manual-toc}`
+blocks, preserving cached page numbers as `{page="..."}` and linking entries
+whose original bookmark or unique chapter/section number matches a heading in
+the document.
+
 ### Section Breaks
 
 Put a section break on its own top-level body paragraph, outside tables, lists,
@@ -691,6 +758,8 @@ surrounding Markdown emphasis is retained.
 
 Current page: []{t="pageNum" format="upperRoman"}
 
+See details on page []{t="pageRef" target="sec:methods" result="1"}.
+
 Prepared on **[]{t="date" format="yyyy-MM-dd"}**.
 
 Chinese date: []{t="date" format="yyyy年M月d日"}.
@@ -699,6 +768,15 @@ Chinese date: []{t="date" format="yyyy年M月d日"}.
 `pageNum` has the same optional `format` values described under **DOCX Footer
 Page Numbers**. Omit it to use the section's format. Its initial display is
 `1` (or the selected format's first value), and Word calculates the actual page.
+`pageRef` inserts a dynamic Word page-number reference to the element identified
+by `target` (such as a numbered or unnumbered heading, figure, table, or anchor
+span, with or without a leading `#`). It works in body paragraphs, tables, and
+footnotes/endnotes, and is not supported in configured headers or footers.
+Optional `result` sets the initial display before Word updates fields (default
+`1`), and optional `link` (`true` by default) controls whether clicking the page
+number jumps to the target. The calculated number follows the target section's
+`pageFormat`. If `target` is missing in the manuscript, DOCX emits a warning and
+a **Papper** review comment while displaying `result` (or `?`).
 `date` (alias `currentDate`) inserts a dynamic current-date field, with a build-time
 cached date and default format `yyyy-MM-dd`. Word can update the date later;
 use ordinary text for a fixed date. Supported date-picture tokens are `yyyy`,

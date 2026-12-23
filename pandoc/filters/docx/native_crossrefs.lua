@@ -428,7 +428,14 @@ local function convert(doc)
     return field('REF ' .. target.name .. ' ' .. target.switches, link.content)
   end
 
-  doc = doc:walk { Link = convert_link }
+  doc = doc:walk {
+    traverse = 'topdown',
+    -- Manual TOC blocks use internal links as page-number targets handled later by manual_toc.lua.
+    Div = function(div)
+      if div.classes:includes('manual-toc') then return div, false end
+    end,
+    Link = convert_link,
+  }
   doc = doc:walk {
     -- Remove internal markers from skipped custom references and metadata templates.
     Span = function(span)

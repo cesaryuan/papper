@@ -18,6 +18,7 @@ filters:
   - pandoc-crossref  # Must come before citeproc for cross-references
   - ${.}/filters/shared/normalize_chinese_numbering.lua
   - ${.}/filters/shared/merge_table_cells.lua
+  - ${.}/filters/shared/manual_toc.lua
   - ${.}/filters/latex/emf_to_pdf.lua    # Converts EMF image references to PDF for LaTeX
   - ${.}/filters/latex/resource_move.lua # Copies resources to output directory
   - ${.}/filters/latex/table_convert.lua # Converts tables and wide figures through Lua

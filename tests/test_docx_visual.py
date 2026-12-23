@@ -106,8 +106,7 @@ def docx_visual_input(
         output = project / "rendered.docx"
         style_file = project / "style.yml" if case_name in {"native_crossrefs", "equation_attributes_no_mathtype"} else None
         build_case(project, markdown, "docx", output, style_file=style_file)
-    update_fields = case_name in {"docx_directives", "word_fields"}
-    if update_fields:
+    if case_name in {"docx_directives", "word_fields"}:
         visual_copy = project / "visual-fixed-date.docx"
         freeze_visual_dates(output, visual_copy)
         output = visual_copy
@@ -162,7 +161,7 @@ def test_docx_render_matches_visual_snapshot(
 ) -> None:
     """Protect each renderer's pages while retaining Word's stronger field/layout assertions."""
     output = docx_visual_input
-    update_fields = case_name in {"docx_directives", "word_fields"}
+    update_fields = case_name in {"docx_directives", "word_fields", "manual_toc"}
     baseline = CASE_ROOT / case_name / "snapshots-visual" / VISUAL_PLATFORM / f"docx-{docx_visual_session.backend}"
     docx_visual_session.check(output, baseline, update_fields=update_fields)
     if case_name == "docx_directives":

@@ -452,12 +452,14 @@ fn finalize_package_content(package: &mut Package, effective: &EffectiveMetadata
     let paragraph_format_changed = paragraph_format::apply(package, &mut document, &styles)?;
     let caption_spacing_changed = captions::tighten_english_spacing(&mut document, &styles);
     let image_crops_changed = image_crops::finalize(package, &mut document)?;
+    let warnings_stripped = syntax::strip_warnings(&mut document);
     if note_marks::apply(package, &mut document)?
         || directives_changed
         || captions_changed
         || paragraph_format_changed
         || caption_spacing_changed
         || image_crops_changed
+        || warnings_stripped
         || effective.pmt_settings.fields().docx_footer.is_some()
         || effective.pmt_settings.fields().docx_header.is_some()
     {

@@ -48,17 +48,18 @@ class NativeBookmarkNormalizer:
                 name = bookmark.get(_WORD_NAMESPACE + "name")
                 # Pandoc 3.12 hides legal bookmarks with an underscore prefix.
                 # Normalize native names while preserving REF-to-target pairings.
-                if name and name.lstrip("_").startswith(("PapperRef-", "PapperRef_")):
-                    self.names.setdefault(name, f"PapperRef-{len(self.names) + 1:09d}")
+                if name and name.lstrip("_").startswith(("PapperRef-", "PapperRef_", "PapperPage_")):
+                    prefix = "PapperPage" if name.lstrip("_").startswith("PapperPage_") else "PapperRef"
+                    self.names.setdefault(name, f"{prefix}-{len(self.names) + 1:09d}")
                 identifier = bookmark.get(_WORD_NAMESPACE + "id")
                 if identifier is not None:
                     key = (part_name, identifier)
                     self.identifiers.setdefault(key, str(len(self.identifiers) + 1))
 
     def instruction(self, text: str) -> str:
-        """Replace only a REF's bookmark operand, keeping switches and other text intact."""
+        """Replace only a REF or PAGEREF bookmark operand, keeping switches and other text intact."""
         return re.sub(
-            r"(\bREF\s+)(\S+)",
+            r"(\b(?:PAGE)?REF\s+)(\S+)",
             lambda match: match[1] + self.names.get(match[2], match[2]),
             text,
         )

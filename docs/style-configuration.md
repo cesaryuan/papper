@@ -871,9 +871,13 @@ Always use full YAML field names such as `fontSize`. Short names such as
 `size` apply only to Markdown attributes.
 
 Use `TOC 1` through `TOC 9` (also `目录 1` through `目录 9`) for the entries in
-a Word table of contents. The bundled reference uses 黑体 for level 1 and
+both automatic Word tables of contents (`[]{t="toc"}`) and manual tables of
+contents (`::: {.manual-toc}`). The bundled reference uses 黑体 for level 1 and
 宋体 for levels 2 and 3. Setting the directory font leaves the corresponding
-headings in the body unchanged. This `style.yml` example changes level 2 only.
+headings in the body unchanged. To style a manual directory differently from an
+automatic one in the same document, attach local paragraph formatting attributes
+directly on the `::: {.manual-toc}` block. This `style.yml` example changes
+level 2 only.
 
 ```yaml
 docxStyle:

@@ -394,6 +394,10 @@ local function recover_markers(document, prefix, records)
         result:insert(pandoc.Link({pandoc.Str(record.result)}, record.link))
       elseif record and record.border then
         result:insert(pandoc.Span({}, pandoc.Attr('', {borders.marker_class}, record.border)))
+      elseif record and record.manualTocEntry then
+        result:insert(pandoc.Span({}, pandoc.Attr(token, {'papper-manual-toc-entry'})))
+      elseif record and record.manualTocTab then
+        result:insert(pandoc.Span({}, pandoc.Attr('', {'papper-manual-toc-tab'})))
       else
         result:insert(pandoc.Str(token))
       end
@@ -672,8 +676,9 @@ function Pandoc(document)
   local table_count = 0
   -- Detect whole directories before per-paragraph field recovery unwraps simple fields.
   local depth = toc.find(body.children)
-  if depth > 0 then
-    toc_styles.import(document.meta, depth, styles, entries, styles_from, spacing.resolve)
+  local manual_depth = toc.find_manual(body.children, styles)
+  if math.max(depth, manual_depth) > 0 then
+    toc_styles.import(document.meta, math.max(depth, manual_depth), styles, entries, styles_from, spacing.resolve)
   end
   for index, node in ipairs(body.children) do
     if type(node) == 'table' and not xml.is(node, 'sectPr') then
@@ -682,9 +687,11 @@ function Pandoc(document)
         refs_count = refs_count + 1
         rewritten[#rewritten + 1] = marker_paragraph(body, marker({refs=true}))
       end
-      local did_unwrap
-      node, did_unwrap = fields.prepare(node, false, body_field_marker, recover_reference)
-      if did_unwrap then xml_changed = true end
+      if not node._manualTocEntry then
+        local did_unwrap
+        node, did_unwrap = fields.prepare(node, false, body_field_marker, recover_reference)
+        if did_unwrap then xml_changed = true end
+      end
       border_count = border_count + prepare_paragraphs(node, styles, marker, true)
       if xml.is(node, 'tbl') and not node.coverLayout then
         tables.mark(node, styles, property, function(info)
@@ -720,11 +727,17 @@ function Pandoc(document)
   local has_layout = manifest.initial or serial > #references + border_count + refs_count + sequence_count + image_count + table_count + direct_count
   -- Directory-only imports must not override the manuscript's default page stories.
   local before_toc = serial
+  local manual_probe
   rewritten = toc.mark(rewritten, function(record) return marker_paragraph(body, marker(record)) end)
   local has_toc = serial > before_toc
+  local before_manual_toc = serial
+  rewritten, manual_probe = toc.mark_manual(rewritten, body, marker, insert_marker,
+    function(record) return marker_paragraph(body, marker(record)) end)
+  local has_manual_toc = serial > before_manual_toc
   if serial == 0 and not manifest.initial and not xml_changed then return document end
   if has_layout then manifest.emptyToken = marker({empty=true}) end
   local initial_token = manifest.initial and marker({section=1}) or nil
+  if manual_probe then appended[#appended + 1] = manual_probe end
   if #references > 0 then appended[#appended + 1] = heading_refs.probe(body, references, marker) end
   -- Insert before the final sectPr rather than the last XML token: pretty
   -- printed packages can end their body with whitespace after that element.
@@ -758,6 +771,7 @@ function Pandoc(document)
   if #covers > 0 or direct_count > 0 then parsed = cover.restore(parsed, records) end
   if next(generated) then parsed.blocks = reuse.merge(parsed.blocks, generated) end
   if has_toc then parsed.blocks = toc.restore(parsed.blocks, records) end
+  if has_manual_toc then parsed = toc.restore_manual(parsed, records) end
   if has_layout then parsed.meta['papper-convert-layout'] = pandoc.MetaString(pandoc.json.encode(manifest)) end
   return parsed
 end

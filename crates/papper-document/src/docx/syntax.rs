@@ -9,13 +9,14 @@ use std::collections::BTreeSet;
 const WORD_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const COMMENTS_REL: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
+const WARNING_MARKER: &str = "PMT_PAPPER_WARNING:";
 
 /// Retain the source paragraph and every warning to explain the annotation in Word.
 struct Finding {
     part: String,
     paragraph: usize,
     text: String,
-    issues: Vec<&'static str>,
+    issues: Vec<String>,
 }
 
 impl Finding {
@@ -48,8 +49,17 @@ pub(super) fn annotate(package: &mut Package, document: &mut Element) -> Result<
     let mut findings = Vec::new();
     collect(document, "word/document.xml", &rules, &mut findings);
     let parts = Regex::new(r"^word/(header\d+|footer\d+|footnotes|endnotes)\.xml$")?;
-    for name in package.entries.keys().filter(|name| parts.is_match(name)) {
-        collect(&package.xml(name)?, name, &rules, &mut findings);
+    let part_names: Vec<_> = package
+        .entries
+        .keys()
+        .filter(|name| parts.is_match(name))
+        .cloned()
+        .collect();
+    for name in part_names {
+        let mut root = package.xml(&name)?;
+        if collect(&mut root, &name, &rules, &mut findings) {
+            package.set_xml(&name, &root);
+        }
     }
     if findings.is_empty() {
         return Ok(());
@@ -117,18 +127,62 @@ pub(super) fn annotate(package: &mut Package, document: &mut Element) -> Result<
     Ok(())
 }
 
-/// Inspect each paragraph independently, including paragraphs nested in tables or text boxes.
-fn collect(root: &Element, part: &str, rules: &SyntaxRules, findings: &mut Vec<Finding>) {
-    let mut paragraph = 0;
-    root.visit(&mut |element| {
+/// Remove internal vanished warning runs when full syntax annotation is disabled.
+pub(super) fn strip_warnings(root: &mut Element) -> bool {
+    let mut changed = false;
+    root.visit_mut(&mut |element| {
         if element.name != "w:p" {
             return;
+        }
+        let before = element.children.len();
+        element.children.retain(|node| {
+            !(matches!(node, Node::Element(run)
+                if run.name == "w:r"
+                    && run.child("w:rPr").is_some_and(|p| p.child("w:vanish").is_some())
+                    && run.text().starts_with(WARNING_MARKER)))
+        });
+        changed |= element.children.len() != before;
+    });
+    changed
+}
+
+/// Extract and remove explicit vanished warning markers from a paragraph.
+fn take_warning_markers(paragraph: &mut Element) -> Vec<String> {
+    let mut messages = Vec::new();
+    paragraph.children.retain(|node| {
+        if let Node::Element(run) = node
+            && run.name == "w:r"
+            && run
+                .child("w:rPr")
+                .is_some_and(|properties| properties.child("w:vanish").is_some())
+            && let Some(message) = run.text().strip_prefix(WARNING_MARKER)
+        {
+            messages.push(message.to_owned());
+            return false;
+        }
+        true
+    });
+    messages
+}
+
+/// Inspect each paragraph independently, including paragraphs nested in tables or text boxes.
+fn collect(root: &mut Element, part: &str, rules: &SyntaxRules, findings: &mut Vec<Finding>) -> bool {
+    let mut paragraph = 0;
+    let mut modified = false;
+    root.visit_mut(&mut |element| {
+        if element.name != "w:p" {
+            return;
+        }
+        let explicit = take_warning_markers(element);
+        if !explicit.is_empty() {
+            modified = true;
         }
         let text = validation_text(element)
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        let issues = rules.issues(&text);
+        let mut issues: Vec<String> = rules.issues(&text).into_iter().map(str::to_owned).collect();
+        issues.extend(explicit);
         if !issues.is_empty() {
             findings.push(Finding {
                 part: part.into(),
@@ -139,6 +193,7 @@ fn collect(root: &Element, part: &str, rules: &SyntaxRules, findings: &mut Vec<F
         }
         paragraph += 1;
     });
+    modified
 }
 
 /// Append traditional Word comments without replacing authored comments or their relationships.
