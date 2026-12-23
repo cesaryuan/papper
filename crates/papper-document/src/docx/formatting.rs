@@ -10,7 +10,7 @@ use papper_core::style_values::{
 };
 use serde_json::{Map, Value};
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Convert shared Word lengths through integer EMUs before rounding to twips.
 pub(crate) fn length_twips(value: &Value) -> Result<i64> {
@@ -178,8 +178,133 @@ pub(crate) fn apply_styles(styles: &mut Element, settings: &PmtSettings) -> Resu
             apply_paragraph_properties(style.word("w:pPr"), raw, &prefix)?;
         }
     }
+    neutralize_inherited_style_indents(
+        styles,
+        configured.iter().map(|(name, raw)| (name.as_str(), raw)),
+    );
     super::borders::apply_styles(styles, settings)?;
     Ok(())
+}
+
+/// Neutralize inherited `w:ind` attributes from `w:basedOn` ancestors when a child
+/// style switches indentation unit or mode (e.g., hanging or zero first-line indent
+/// on a style based on a 2-char-indented `Body Text`), preventing Word from merging
+/// the ancestor's character indent back on top of the child's indent.
+fn neutralize_inherited_style_indents<'a>(
+    styles: &mut Element,
+    configured: impl Iterator<Item = (&'a str, &'a Map<String, Value>)>,
+) {
+    let mut parents: HashMap<String, String> = HashMap::new();
+    let mut style_indents: HashMap<String, HashMap<String, String>> = HashMap::new();
+    for style in styles.elements() {
+        if style.name != "w:style" || style.attr("w:type") == Some("character") {
+            continue;
+        }
+        let Some(id) = style.attr("w:styleId") else {
+            continue;
+        };
+        if let Some(base) = style
+            .child("w:basedOn")
+            .and_then(|node| node.attr("w:val"))
+        {
+            parents.insert(id.to_owned(), base.to_owned());
+        }
+        if let Some(ind) = style.child("w:pPr").and_then(|ppr| ppr.child("w:ind")) {
+            style_indents.insert(
+                id.to_owned(),
+                ind.attrs
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            );
+        }
+    }
+
+    let inherited_nonzero = |start_id: &str| -> HashSet<String> {
+        let mut resolved: HashMap<String, String> = HashMap::new();
+        let mut visited: HashSet<&str> = HashSet::new();
+        visited.insert(start_id);
+        let mut cursor = parents.get(start_id).map(String::as_str);
+        while let Some(ancestor) = cursor {
+            if !visited.insert(ancestor) {
+                break;
+            }
+            if let Some(attrs) = style_indents.get(ancestor) {
+                for (key, value) in attrs {
+                    resolved.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+            cursor = parents.get(ancestor).map(String::as_str);
+        }
+        resolved
+            .into_iter()
+            .filter(|(_, value)| value.trim().parse::<f64>().is_ok_and(|n| n != 0.0))
+            .map(|(key, _)| key)
+            .collect()
+    };
+
+    for (name, raw) in configured {
+        let chars = field(raw, "firstLineIndentChars");
+        let indent = field(raw, "indentation").and_then(Value::as_object);
+        if chars.is_none() && indent.is_none() {
+            continue;
+        }
+        let Some(style) = get_style_mut(styles, name) else {
+            continue;
+        };
+        if style.attr("w:type") == Some("character") {
+            continue;
+        }
+        let Some(style_id) = style.attr("w:styleId").map(str::to_owned) else {
+            continue;
+        };
+        let inherited = inherited_nonzero(&style_id);
+        if inherited.is_empty() {
+            continue;
+        }
+        let ind = style.word("w:pPr").word("w:ind");
+        if let Some(value) = chars {
+            let is_zero = parse_number(value, "firstLineIndentChars").is_ok_and(|n| n == 0.0);
+            if is_zero
+                && ["w:firstLineChars", "w:firstLine", "w:hanging", "w:hangingChars"]
+                    .iter()
+                    .any(|key| inherited.contains(*key))
+            {
+                // Word ignores w:firstLineChars="0" alone; pairing it with zero physical/hanging
+                // attributes suppresses a positive inherited character first-line indent.
+                ind.set("w:firstLine", "0");
+                ind.set("w:hanging", "0");
+                ind.set("w:hangingChars", "0");
+            } else if !is_zero {
+                for key in ["w:firstLine", "w:hanging", "w:hangingChars"] {
+                    if inherited.contains(key) {
+                        ind.set(key, "0");
+                    }
+                }
+            }
+        }
+        if let Some(indent_map) = indent {
+            if field(indent_map, "firstLine").is_some() || field(indent_map, "hanging").is_some() {
+                for key in ["w:firstLineChars", "w:hangingChars"] {
+                    if inherited.contains(key) {
+                        ind.set(key, "0");
+                    }
+                }
+            }
+            for (side, physical_attr, chars_attr) in [
+                ("left", "w:left", "w:leftChars"),
+                ("right", "w:right", "w:rightChars"),
+            ] {
+                if field(indent_map, side).is_some() {
+                    if ind.attr(physical_attr).is_some() && inherited.contains(chars_attr) {
+                        ind.set(chars_attr, "0");
+                    } else if ind.attr(chars_attr).is_some() && inherited.contains(physical_attr) {
+                        ind.set(physical_attr, "0");
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Apply shared text overrides to a Word style or a directly formatted run.
@@ -679,5 +804,81 @@ pub(super) fn set_color(rpr: &mut Element, hex: &str) {
     color.set("w:val", hex);
     for key in ["w:themeColor", "w:themeTint", "w:themeShade"] {
         color.attrs.remove(key);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::docx::xml;
+
+    #[test]
+    fn child_styles_neutralize_inherited_body_first_line_char_indent() -> Result<()> {
+        let mut styles = xml::parse(
+            br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="BodyText">
+    <w:name w:val="Body Text"/>
+    <w:basedOn w:val="Normal"/>
+  </w:style>
+</w:styles>"#,
+        )?;
+        let raw = serde_json::json!({
+            "docxStyle": {
+                "Body Text": {
+                    "firstLineIndentChars": 2
+                },
+                "Hanging Child": {
+                    "type": "paragraph",
+                    "basedOn": "Body Text",
+                    "indentation": {
+                        "left": "22pt",
+                        "hanging": "22pt"
+                    }
+                },
+                "Flush Child": {
+                    "type": "paragraph",
+                    "basedOn": "Body Text",
+                    "firstLineIndentChars": 0
+                }
+            }
+        });
+        let settings = PmtSettings::from_mapping(raw.as_object().unwrap())?;
+
+        apply_styles(&mut styles, &settings)?;
+
+        let body_ind = get_style_mut(&mut styles, "Body Text")
+            .unwrap()
+            .child("w:pPr")
+            .unwrap()
+            .child("w:ind")
+            .unwrap();
+        assert_eq!(body_ind.attr("w:firstLineChars"), Some("200"));
+        assert_eq!(body_ind.attr("w:hanging"), None);
+
+        let hanging_ind = get_style_mut(&mut styles, "Hanging Child")
+            .unwrap()
+            .child("w:pPr")
+            .unwrap()
+            .child("w:ind")
+            .unwrap();
+        assert_eq!(hanging_ind.attr("w:left"), Some("440"));
+        assert_eq!(hanging_ind.attr("w:hanging"), Some("440"));
+        assert_eq!(hanging_ind.attr("w:firstLineChars"), Some("0"));
+
+        let flush_ind = get_style_mut(&mut styles, "Flush Child")
+            .unwrap()
+            .child("w:pPr")
+            .unwrap()
+            .child("w:ind")
+            .unwrap();
+        assert_eq!(flush_ind.attr("w:firstLineChars"), Some("0"));
+        assert_eq!(flush_ind.attr("w:firstLine"), Some("0"));
+        assert_eq!(flush_ind.attr("w:hanging"), Some("0"));
+        assert_eq!(flush_ind.attr("w:hangingChars"), Some("0"));
+        Ok(())
     }
 }

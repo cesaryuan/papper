@@ -408,6 +408,7 @@ fn postprocess_package(
         native::finalize(package, &mut document, &mut styles)?;
     }
     lists::bracketed(package, &mut document, &mut styles)?;
+    lists::neutralize_inherited_indents(package, &mut document, &styles)?;
     tables::convert_table_text_styles(&mut document, &styles);
     tables::equation_metadata(&mut document);
     // Unwrap Pandoc's 1x1 FigureTable around TableSubfigure before table_metadata indexes tables.
