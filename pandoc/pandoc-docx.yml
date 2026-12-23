@@ -36,6 +36,7 @@ filters:
   - ${.}/filters/shared/paragraph_custom_styles.lua
   - ${.}/filters/docx/inline_math_spacing.lua
   - citeproc
+  - ${.}/filters/shared/bilingual_bibliography.lua
   - ${.}/filters/docx/citation_number_range_delimiter.lua
   # Resolve numeric citation links only after citeproc supplies bibliography labels.
   - ${.}/filters/docx/native_citations.lua

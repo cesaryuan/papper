@@ -534,10 +534,7 @@
     </layout>
   </citation>
   <bibliography entry-spacing="0" et-al-min="4" et-al-use-first="3" second-field-align="flush">
-    <layout locale="en"> <!-- CSL-M 扩展 -->
-      <text variable="citation-number" prefix="[" suffix="]"/>
-      <text macro="entry-layout" suffix="."/>
-    </layout>
+    <!-- Pandoc citeproc accepts one layout; bilingual_bibliography.lua handles English locale terms. -->
     <layout>
       <text variable="citation-number" prefix="[" suffix="]"/>
       <text macro="entry-layout" suffix="."/>

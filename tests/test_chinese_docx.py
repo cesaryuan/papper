@@ -239,3 +239,83 @@ def test_chinese_docx_can_explicitly_enable_line_numbers(tmp_path: Path) -> None
 
     doc = Document(output)
     assert all(section._sectPr.find(qn("w:lnNumType")) is not None for section in doc.sections)
+
+
+@pytest.mark.parametrize("target", ["docx", "html"])
+@pytest.mark.parametrize(
+    ("csl_name", "expected_vol"),
+    [
+        (None, "Vol. 10"),
+        ("GB-T-7714—2025（顺序编码，双语，无URL，无DOI）.csl", "v.10"),
+    ],
+)
+def test_chinese_bilingual_bibliography_localizes_english_entries(
+    tmp_path: Path,
+    target: str,
+    csl_name: str | None,
+    expected_vol: str,
+) -> None:
+    """Keep Chinese terms on Chinese entries while localizing English entries to et al./Vol./ed."""
+    (tmp_path / "refs.bib").write_text(
+        "@article{zh_multi,\n"
+        "  author = {{李惠} and {鲍跃全} and {李顺龙} and {张东昱}},\n"
+        "  title = {结构健康监测数据科学与工程},\n"
+        "  journal = {工程力学},\n"
+        "  year = {2015},\n"
+        "  volume = {32},\n"
+        "  number = {8},\n"
+        "  pages = {1-7},\n"
+        "  langid = {zh}\n"
+        "}\n"
+        "@incollection{en_explicit,\n"
+        "  author = {Raffaele, M. and Palomba, G. and Sfravara, F. and Rossi, L.},\n"
+        "  title = {Numerical evaluation of ships collisions},\n"
+        "  booktitle = {Prog. Mar. Sci. Technol.},\n"
+        "  volume = {10},\n"
+        "  publisher = {IOS Press},\n"
+        "  year = {2025},\n"
+        "  pages = {958-968},\n"
+        "  langid = {en}\n"
+        "}\n"
+        "@book{en_inferred,\n"
+        "  author = {Aktan, E. and Bartoli, I. and Glisic, B. and Smith, J.},\n"
+        "  title = {Data Analysis: A Comprehensive Guide},\n"
+        "  edition = {2},\n"
+        "  publisher = {Academic Press},\n"
+        "  address = {New York},\n"
+        "  year = {2022}\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    csl_line = ""
+    if csl_name is not None:
+        csl_path = Path(__file__).resolve().parents[1] / "pandoc" / "csl" / csl_name
+        csl_line = f"csl: '{csl_path.as_posix()}'\n"
+    (tmp_path / "paper.md").write_text(
+        "---\n"
+        "lang: zh-CN\n"
+        "bibliography: refs.bib\n"
+        + csl_line
+        + "---\n\n"
+        "参见 [@zh_multi; @en_explicit; @en_inferred]。\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / f"result.{target}"
+    args = [*papper_command(), "build", target, "paper.md", "-o", str(output)]
+    if target == "docx":
+        args.append("--no-mathtype")
+    result = subprocess.run(
+        args, cwd=tmp_path, text=True, encoding="utf-8", errors="replace",
+        capture_output=True, timeout=120, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    if target == "docx":
+        text = "\n".join(paragraph.text for paragraph in Document(output).paragraphs)
+    else:
+        text = re.sub(r"\s+", " ", output.read_text(encoding="utf-8"))
+    assert "李惠" in text and "张东昱" not in text and "李顺龙，等." in text
+    assert "Raffaele M，Palomba G，Sfravara F，et al." in text
+    assert expected_vol in text and "卷 10" not in text and "第10卷" not in text
+    assert "Aktan E，Bartoli I，Glisic B，et al." in text
+    assert "2nd ed." in text and "2nd 版." not in text
+    assert "[1]" in text and "[2]" in text and "[3]" in text
