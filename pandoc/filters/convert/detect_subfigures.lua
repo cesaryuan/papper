@@ -430,7 +430,7 @@ local function make_group(rows, caption, original_id, english)
     vertical = vertical + 1
   end
   local blocks, index = {}, 0
-  local label_conflict = false
+  local label_conflict, has_label = false, false
   for _, row in ipairs(rows) do
     local inlines = {}
     for column, panel in ipairs(row) do
@@ -455,7 +455,10 @@ local function make_group(rows, caption, original_id, english)
         image.identifier = unique_id('fig:' .. original)
         remapped[original] = image.identifier
       end
-      if label then image.attributes.label = label end
+      if label then
+        image.attributes.label = label
+        has_label = true
+      end
       if panel.english then
         local translation, english_anchor = take_bookmark(panel.english)
         if panel.keep_english_marker then
@@ -495,6 +498,7 @@ local function make_group(rows, caption, original_id, english)
   groups = groups + 1
   if not defer_to_svg then regular_groups = regular_groups + 1 end
   local div = pandoc.Div(blocks, pandoc.Attr(parent))
+  if not has_label then div.attributes.labels = 'false' end
   if row_svgs then div.attributes['papper-convert-row-svgs'] = '1' end
   if translation then div.attributes['caption-en'] = translation end
   if label_conflict then

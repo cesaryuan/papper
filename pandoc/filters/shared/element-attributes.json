@@ -45,6 +45,7 @@
       "borders.between": {"description": "边框设置相同的相邻段落之间的横线；Word 不支持为此线设置距文字距离", "valueType": "string", "suggestions": ["0.5pt dotted #808080", "none"], "aliases": ["border-mid"]},
       "borders.space": {"description": "四条外边距文字的距离，0–31 的整数磅值", "valueType": "length", "suggestions": ["0pt", "4pt"], "aliases": ["border-gap"]},
       "custom-style": {"description": "选择参考文档或 docxStyle 声明的段落样式，局部格式覆盖对应字段", "valueType": "string"},
+      "labels": {"description": "子图网格（{#fig:...}）是否显示 pandoc-crossref 自动生成的 (a)/(b) 子图标签，默认 true；设为 false 可隐藏子图标签", "valueType": "boolean", "values": ["true", "false"], "targets": ["docx", "html"]},
       "fontFamily": {"description": "同时设置西文和中文字体；同一块中不可与字体槽位属性混用", "valueType": "string", "suggestions": ["Times New Roman"], "aliases": ["font"]},
       "fontFamily.western": {"description": "西文字体", "valueType": "string", "suggestions": ["Times New Roman"], "aliases": ["font-west"]},
       "fontFamily.chinese": {"description": "中文字体", "valueType": "string", "suggestions": ["SimSun", "宋体"], "aliases": ["font-zh"]},

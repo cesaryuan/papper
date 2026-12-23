@@ -28,7 +28,7 @@ Inline child captions
 纵向子图
 :::
 
-::: {#fig:subfig-4 original-number="图4"}
+::: {#fig:subfig-4 labels="false" original-number="图4"}
 ![](i.png){#fig:subfig-4-1 width="50%" original-width="2in"} ![](j.png){#fig:subfig-4-2 width="50%" original-width="2in"}
 
 无子题注
@@ -71,13 +71,13 @@ Unnumbered caption: leave the table alone.
 Already authored caption.
 :::
 
-::: {#fig:subfig-10-2 original-number="Fig. 10"}
+::: {#fig:subfig-10-2 labels="false" original-number="Fig. 10"}
 ![](u.png){#fig:subfig-10-2-1 width="50%"} ![](v.png){#fig:subfig-10-2-2 width="50%"}
 
 ID collision
 :::
 
-::: {#fig:existing original-number="Figure 11"}
+::: {#fig:existing labels="false" original-number="Figure 11"}
 ![](w.png){#fig:existing-1 width="50%"} ![](x.png){#fig:existing-2 width="50%"}
 
 Existing table reference

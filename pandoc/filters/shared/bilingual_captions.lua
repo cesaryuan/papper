@@ -164,12 +164,16 @@ local function render(doc)
   local captions = doc.meta[phase_key]
   local rendered = {}
   local native = FORMAT == 'docx' and resources.boolean(resources.getenv('PMT_DOCX_NATIVE_CROSSREFS'))
-  local panels = {}
+  local panels, unlabeled = {}, {}
   doc:walk {
     Figure = function(figure)
       if figure.classes:includes('subfigures') then
+        local hide = (figure.attributes.labels or ''):lower() == 'false'
         pandoc.Div(figure.content):walk {
-          Figure = function(child) panels[child.identifier] = true end,
+          Figure = function(child)
+            panels[child.identifier] = true
+            if hide then unlabeled[child.identifier] = true end
+          end,
         }
       end
     end,
@@ -179,45 +183,62 @@ local function render(doc)
   local function append(element, kind)
     local stored = captions[element.identifier]
     if not stored then return nil end
+    local is_unlabeled = unlabeled[element.identifier]
     local numbers = {}
-    pandoc.Div(element.caption.long):walk {
-      Span = function(span)
-        if span.classes:includes(number_class) then
-          numbers[#numbers + 1] = pandoc.utils.stringify(span.content)
-        end
-      end,
-    }
-    -- Duplicate/omitted placeholders in custom templates cannot identify one number.
-    if #numbers ~= 1 then
-      error('[bilingual-captions] Bilingual captions require exactly one $$i$$ in the caption template: '
-        .. element.identifier)
+    if not is_unlabeled then
+      pandoc.Div(element.caption.long):walk {
+        Span = function(span)
+          if span.classes:includes(number_class) then
+            numbers[#numbers + 1] = pandoc.utils.stringify(span.content)
+          end
+        end,
+      }
+      -- Duplicate/omitted placeholders in custom templates cannot identify one number.
+      if #numbers ~= 1 then
+        error('[bilingual-captions] Bilingual captions require exactly one $$i$$ in the caption template: '
+          .. element.identifier)
+      end
     end
     local primary = pandoc.Inlines {}
-    for index, block in ipairs(element.caption.long) do
-      if block.t ~= 'Plain' and block.t ~= 'Para' then
-        error('[bilingual-captions] Unsupported primary caption block: ' .. element.identifier)
+    if is_unlabeled then
+      -- labels="false" omits auto-generated (a)/(b) markers on both languages.
+      for index, block in ipairs(stored.primary) do
+        if block.content then
+          if index > 1 then primary:insert(pandoc.Space()) end
+          primary:extend(block.content)
+        end
       end
-      if index > 1 then primary:insert(pandoc.Space()) end
-      primary:extend(block.content)
+    else
+      for index, block in ipairs(element.caption.long) do
+        if block.t ~= 'Plain' and block.t ~= 'Para' then
+          error('[bilingual-captions] Unsupported primary caption block: ' .. element.identifier)
+        end
+        if index > 1 then primary:insert(pandoc.Space()) end
+        primary:extend(block.content)
+      end
     end
-    local number = pandoc.Inlines { pandoc.Str(numbers[1]) }
-    if native then number = { pandoc.Span(number, pandoc.Attr('', { mirror_class })) } end
     local english = pandoc.Inlines {}
-    -- A Word grid may explicitly use (d) 突变 and (c) Mutation. The imported
-    -- translation already carries the differing letter, so don't prepend (d).
-    local explicit = panels[element.identifier]
-      and pandoc.utils.stringify(stored.translation):match('^%([A-Za-z]%)%s+')
-    if not panels[element.identifier] then
-      english:insert(pandoc.Str(kind == 'fig' and 'Fig.' or 'Table'))
-      english:insert(pandoc.Space())
-      english:extend(number)
-    elseif not explicit then
-      english:insert(pandoc.Str('('))
-      english:extend(number)
-      english:insert(pandoc.Str(')'))
+    if is_unlabeled then
+      english:extend(stored.translation)
+    else
+      local number = pandoc.Inlines { pandoc.Str(numbers[1]) }
+      if native then number = { pandoc.Span(number, pandoc.Attr('', { mirror_class })) } end
+      -- A Word grid may explicitly use (d) 突变 and (c) Mutation. The imported
+      -- translation already carries the differing letter, so don't prepend (d).
+      local explicit = panels[element.identifier]
+        and pandoc.utils.stringify(stored.translation):match('^%([A-Za-z]%)%s+')
+      if not panels[element.identifier] then
+        english:insert(pandoc.Str(kind == 'fig' and 'Fig.' or 'Table'))
+        english:insert(pandoc.Space())
+        english:extend(number)
+      elseif not explicit then
+        english:insert(pandoc.Str('('))
+        english:extend(number)
+        english:insert(pandoc.Str(')'))
+      end
+      if not explicit then english:insert(pandoc.Space()) end
+      english:extend(stored.translation)
     end
-    if not explicit then english:insert(pandoc.Space()) end
-    english:extend(stored.translation)
     element.caption.long = {
       caption_block(primary, kind, false), caption_block(english, kind, true),
     }
@@ -240,7 +261,12 @@ local function render(doc)
   end
 
   doc = doc:walk {
-    Figure = function(figure) return append(figure, 'fig') end,
+    Figure = function(figure)
+      if figure.classes:includes('subfigures') and figure.attributes.labels ~= nil then
+        figure.attributes.labels = nil
+      end
+      return append(figure, 'fig') or figure
+    end,
     Table = function(tbl) return append(tbl, 'tbl') end,
   }
   for id, _ in pairs(captions) do

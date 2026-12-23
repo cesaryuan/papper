@@ -1616,6 +1616,24 @@ the group and individual panel images as shown in
 Panel captions retain their letters and references, and each translation is
 optional.
 
+To hide auto-generated `(a)`/`(b)` panel labels on a `subfigGrid` group in DOCX
+and HTML (for example, when panel labels are already drawn inside the images or
+when panels have no letters), add `labels="false"` to the group container:
+
+```markdown
+::: {#fig:comparison labels="false"}
+![](figures/panel-1.png){#fig:comparison-1 width="50%"}
+![](figures/panel-2.png){#fig:comparison-2 width="50%"}
+
+Comparison without auto-generated panel letters.
+:::
+```
+
+Any authored panel caption text and `caption-en` translations are preserved
+without leading `(a)`/`(b)` prefixes; panels with empty alt text render without
+a caption line. `papper convert` adds `labels="false"` automatically when an
+imported Word subfigure table has no panel letters.
+
 ## Marking Revisions in Red
 
 Mark revised text, figure captions, and table cells red in DOCX/HTML; native

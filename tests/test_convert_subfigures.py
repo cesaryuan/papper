@@ -537,3 +537,72 @@ def test_trailing_short_grid_stays_subfiggrid_and_wider_later_row_falls_back_to_
     img_styles = html_tbl.xpath(".//img/@style")
     assert len(img_styles) == 3 and all("width:100" in s for s in img_styles)
 
+
+def test_subfiggrid_labels_false_hides_panel_letters_in_docx_and_html(
+    rust_executable: Path, tmp_path: Path,
+) -> None:
+    """Convert unlabeled multi-column subfigure tables with labels='false' and hide (a)/(b) in DOCX and HTML."""
+    from lxml import html as lxml_html
+
+    doc = Document()
+    img = tmp_path / "panel.png"
+    Image.new("RGB", (60, 40), "navy").save(img)
+
+    # 2x2 captionless table (like Fig. 5-11): convert must add labels="false".
+    grid = doc.add_table(rows=4, cols=2)
+    for row in range(2):
+        for col in range(2):
+            grid.cell(row, col).paragraphs[0].add_run().add_picture(str(img), width=Inches(2))
+    grid.cell(2, 0).merge(grid.cell(2, 1)).text = "图 1 无子标签四宫格"
+    grid.cell(3, 0).merge(grid.cell(3, 1)).text = "Fig. 1 Unlabeled 2x2 grid"
+
+    # 1x2 bilingual captioned table without (a)/(b) letters: convert must also add labels="false".
+    captioned = doc.add_table(rows=5, cols=2)
+    for col, (zh, en) in enumerate((("正常", "Normal"), ("突变", "Mutation"))):
+        captioned.cell(0, col).paragraphs[0].add_run().add_picture(str(img), width=Inches(2))
+        captioned.cell(1, col).text = zh
+        captioned.cell(2, col).text = en
+    captioned.cell(3, 0).merge(captioned.cell(3, 1)).text = "图 2 无字母双语子图"
+    captioned.cell(4, 0).merge(captioned.cell(4, 1)).text = "Fig. 2 Unlabeled bilingual panels"
+
+    doc.save(tmp_path / "unlabeled.docx")
+    env = {**os.environ, "PAPPER_RESOURCE_ROOT": str(ROOT)}
+    convert = subprocess.run(
+        [str(rust_executable), "convert", "unlabeled.docx", "-o", "out", "--offline"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8", timeout=90,
+    )
+    assert convert.returncode == 0, convert.stdout + convert.stderr
+    out = tmp_path / "out"
+    markdown = (out / "unlabeled.md").read_text(encoding="utf-8")
+    assert markdown.count('labels="false"') == 2
+
+    # Build DOCX (with native crossrefs) and verify zero (a)/(b)/(c)/(d) markers on both grids.
+    (out / "style.yml").write_text("docxNativeCrossref: true\n", encoding="utf-8")
+    built_docx = out / "unlabeled_rebuilt.docx"
+    build_docx = subprocess.run(
+        [str(rust_executable), "build", "docx", "unlabeled.md", "-o", str(built_docx), "--no-mathtype"],
+        cwd=out, env=env, capture_output=True, text=True, encoding="utf-8", timeout=90,
+    )
+    assert build_docx.returncode == 0, build_docx.stdout + build_docx.stderr
+    rebuilt = Document(built_docx)
+    grid_cells = [p.text.strip() for row in rebuilt.tables[0].rows for cell in row.cells for p in cell.paragraphs]
+    assert all(text == "" for text in grid_cells), grid_cells
+    cap_cells = [p.text.strip() for row in rebuilt.tables[1].rows for cell in row.cells for p in cell.paragraphs if p.text.strip()]
+    assert cap_cells == ["正常", "Normal", "突变", "Mutation"]
+
+    # Build HTML and verify zero (a)/(b)/(c)/(d) markers and no stray data-labels attribute.
+    built_html = out / "unlabeled_rebuilt.html"
+    build_html = subprocess.run(
+        [str(rust_executable), "build", "html", "unlabeled.md", "-o", str(built_html)],
+        cwd=out, env=env, capture_output=True, text=True, encoding="utf-8", timeout=90,
+    )
+    assert build_html.returncode == 0, build_html.stdout + build_html.stderr
+    html_text = built_html.read_text(encoding="utf-8")
+    assert "data-labels" not in html_text
+    html_doc = lxml_html.fromstring(html_text)
+    tables = html_doc.xpath("//table[@data-custom-style='TableSubfigure']")
+    assert len(tables) == 2
+    assert tables[0].xpath(".//figcaption") == []
+    cap_texts = [" ".join(fc.text_content().split()) for fc in tables[1].xpath(".//figcaption")]
+    assert cap_texts == ["正常 Normal", "突变 Mutation"]
+

@@ -15,7 +15,7 @@ local read_div = attributes.reader(catalog.div)
 local read_table = attributes.reader(catalog.table)
 local roots = {}
 for key in pairs(catalog.div.properties) do
-  if key ~= 'custom-style' then roots[key:match('^[^.]+')] = true end
+  if key ~= 'custom-style' and key ~= 'labels' then roots[key:match('^[^.]+')] = true end
 end
 local table_text_keys = {}
 for key in pairs(catalog.table.properties) do

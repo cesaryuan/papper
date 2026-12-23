@@ -376,6 +376,7 @@ local function convert(div, width, row_svgs)
   if not svg then return nil end
   local filename = publish(div.identifier, svg, rows)
   local image=pandoc.Image(div.content[#div.content].content, filename, '', div.attr)
+  image.attributes.labels=nil
   image.attributes.width=string.format('%.6gin',width/72)
   return pandoc.Para{image}
 end

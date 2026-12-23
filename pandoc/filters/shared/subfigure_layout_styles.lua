@@ -11,6 +11,80 @@
 --    single-panel rows against the page width, so keeping the authored `50%`
 --    produces the exact same rendered width as full rows while allowing Word
 --    to break tall multi-row grids across pages.
+-- 3. Honors `labels="false"` on a `{#fig:...}` subfigure group by stripping
+--    auto-generated `(a)`/`(b)` panel labels (e.g. `::: {#fig:grid labels="false"}`).
+
+local bilingual_phase_key = "pmt-bilingual-captions"
+
+local function is_number_span(inline)
+  return inline ~= nil and inline.t == "Span" and (
+    inline.classes:includes("pmt-bilingual-number")
+    or inline.classes:includes("pmt-native-number")
+    or inline.classes:includes("pmt-native-child-number")
+  )
+end
+
+--- Remove the leading panel label produced by pandoc-crossref's subfigureChildTemplate,
+--- retaining any authored panel caption text.
+local function strip_panel_label(inlines)
+  if #inlines == 0 then
+    return pandoc.Inlines {}
+  end
+  local idx = 1
+  if inlines[1].t == "Str" and (inlines[1].text == "(" or inlines[1].text == "（")
+    and is_number_span(inlines[2]) then
+    idx = 3
+    if inlines[idx] and inlines[idx].t == "Str"
+      and (inlines[idx].text == ")" or inlines[idx].text == "）" or inlines[idx].text == ".") then
+      idx = idx + 1
+    end
+  elseif is_number_span(inlines[1]) then
+    idx = 2
+    if inlines[idx] and inlines[idx].t == "Str"
+      and (inlines[idx].text == ")" or inlines[idx].text == "）" or inlines[idx].text == ".") then
+      idx = idx + 1
+    end
+  elseif inlines[1].t == "Str" and (
+    inlines[1].text:match("^%([A-Za-z0-9]+%)$")
+    or inlines[1].text:match("^（[A-Za-z0-9]+）$")
+    or inlines[1].text:match("^[A-Za-z0-9]+[%.%)]$")
+    or inlines[1].text:match("^[A-Za-z]$")
+  ) then
+    idx = 2
+  else
+    return inlines
+  end
+  while inlines[idx] and (inlines[idx].t == "Space" or inlines[idx].t == "SoftBreak") do
+    idx = idx + 1
+  end
+  local remaining = pandoc.Inlines {}
+  for i = idx, #inlines do
+    remaining:insert(inlines[i])
+  end
+  return remaining
+end
+
+--- Strip auto-generated labels from one child panel Figure while keeping its caption text.
+local function strip_child_panel_label(child)
+  if #child.caption.long == 1 and (child.caption.long[1].t == "Plain" or child.caption.long[1].t == "Para") then
+    local cleaned = strip_panel_label(child.caption.long[1].content)
+    if #cleaned == 0 then
+      child.caption.long = {}
+    else
+      child.caption.long = { pandoc.Plain(cleaned) }
+    end
+    for _, block in ipairs(child.content) do
+      if block.t == "Plain" or block.t == "Para" then
+        for _, inline in ipairs(block.content) do
+          if inline.t == "Image" then
+            inline.caption = cleaned:clone()
+          end
+        end
+      end
+    end
+  end
+  return child
+end
 
 --- Convert a lone panel's authored page-percentage width into cell-relative width.
 local function normalize_lone_panel_width(cell, col_width)
@@ -65,10 +139,36 @@ local function style_layout_table(tbl)
   return tbl
 end
 
---- Style only tables contained in a crossref subfigure group.
-function Figure(figure)
-  if not figure.classes:includes("subfigures") then
-    return nil
-  end
-  return figure:walk({ Table = style_layout_table })
+--- Style tables and honor labels="false" inside crossref subfigure groups.
+function Pandoc(doc)
+  local bilingual = doc.meta[bilingual_phase_key]
+  return doc:walk({
+    Figure = function(figure)
+      if not figure.classes:includes("subfigures") then
+        return nil
+      end
+      local hide_labels = false
+      local raw_labels = figure.attributes.labels
+      if raw_labels ~= nil then
+        local normalized = raw_labels:lower()
+        if normalized ~= "true" and normalized ~= "false" then
+          error("[subfigure-layout] labels must be true or false: " .. tostring(raw_labels))
+        end
+        hide_labels = normalized == "false"
+        -- Keep labels="false" until bilingual_captions pass 2 finishes rendering child translations.
+        if not (hide_labels and bilingual) then
+          figure.attributes.labels = nil
+        end
+      end
+      return figure:walk({
+        Table = style_layout_table,
+        Figure = hide_labels and function(child)
+          if bilingual and bilingual[child.identifier] then
+            return nil
+          end
+          return strip_child_panel_label(child)
+        end or nil,
+      })
+    end,
+  })
 end
