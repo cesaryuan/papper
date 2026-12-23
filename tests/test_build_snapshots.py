@@ -32,6 +32,7 @@ CASES = {
     ),
     "metadata": (ROOT / "tests" / "snapshot_cases" / "metadata", "metadata.md"),
     "meta_variables": (CASE_ROOT / "meta_variables", "meta_variables.md"),
+    "markdown_includes": (CASE_ROOT / "markdown_includes", "markdown_includes.md"),
     "style": (ROOT / "tests" / "snapshot_cases" / "style", "style.md"),
     "papper_settings": (
         ROOT / "tests" / "snapshot_cases" / "papper_settings", "papper_settings.md",

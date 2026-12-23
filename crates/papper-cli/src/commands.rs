@@ -487,7 +487,15 @@ pub(crate) fn build_other_with_worker(
     let metadata_file =
         write_pandoc_metadata(&pandoc_metadata, temporary.path().join("metadata.yml"))?;
     let input = temporary.path().join("input.md");
-    let body = markdown_without_yaml_header(&text);
+    let raw_body = markdown_without_yaml_header(&text);
+    let header_len = text.len() - raw_body.len();
+    let expanded = papper_core::includes::expand_markdown_includes(raw_body, source)?;
+    let expanded_source_text = if expanded.included_files.is_empty() {
+        text.clone()
+    } else {
+        format!("{}{}", &text[..header_len], expanded.text)
+    };
+    let body = expanded.text.as_str();
     let resolved;
     let body = if let Some(manuscript) = &reply {
         let engine = PandocCli::new(discover_engine(&resources.root)?);
@@ -603,7 +611,7 @@ pub(crate) fn build_other_with_worker(
             &resource_roots,
             &effective.pandoc_metadata,
             source,
-            &text,
+            &expanded_source_text,
         )?;
     } else {
         PandocCli::new(discover_engine(&resources.root)?).run(&command, project, &environment)?;

@@ -369,13 +369,21 @@ impl ConversionState {
             disk_text = std::fs::read_to_string(&source)?;
             normalize_text(&disk_text)
         };
-        let body = if self.config.metadata_sources.is_some() {
+        let raw_body = if self.config.metadata_sources.is_some() {
             markdown_without_yaml_header(&text)
         } else {
             &text
         };
-        let header_len = text.len() - body.len();
+        let header_len = text.len() - raw_body.len();
+        let expanded = papper_core::includes::expand_markdown_includes(raw_body, &source)?;
+        let body = expanded.text.as_str();
+        let effective_text = if expanded.included_files.is_empty() {
+            text.clone()
+        } else {
+            format!("{}{}", &text[..header_len], body)
+        };
         let mut dependencies = style_candidates(&self.config, &source);
+        dependencies.extend(expanded.included_files.iter().cloned());
         dependencies.extend([
             self.resources.resource("defaults/style.yml"),
             self.resources.resource("defaults/style-cn.yml"),
@@ -426,7 +434,7 @@ impl ConversionState {
         let fingerprint = self.assets.fingerprint(
             &prepared.effective.pandoc_metadata,
             &source,
-            &text,
+            &effective_text,
             &dependencies,
         )?;
         let asset_ms = asset_started.elapsed().as_secs_f64() * 1000.0;
@@ -434,7 +442,7 @@ impl ConversionState {
             format!(
                 "{mode}:{}:{}:{fingerprint}",
                 pandoc_path(&source),
-                digest(text.as_bytes())
+                digest(effective_text.as_bytes())
             )
             .as_bytes(),
         );
@@ -652,7 +660,11 @@ pub fn build_html(
         return atomic_write(&request.output, html.as_bytes());
     }
     let input = temporary.path().join("input.md");
-    atomic_write(&input, markdown_without_yaml_header(&text).as_bytes())?;
+    let expanded = papper_core::includes::expand_markdown_includes(
+        markdown_without_yaml_header(&text),
+        &request.source,
+    )?;
+    atomic_write(&input, expanded.text.as_bytes())?;
     let output = temporary.path().join("output.html");
     let mut args: Vec<OsString> = config.pandoc_args.iter().map(OsString::from).collect();
     args.extend([
@@ -715,8 +727,12 @@ fn render_reply_html(
         engine: &engine,
         environment: &prepared.environment,
     };
-    let numbered = papper_document::reply::resolve_reply_markdown(
+    let expanded = papper_core::includes::expand_markdown_includes(
         markdown_without_yaml_header(text),
+        source,
+    )?;
+    let numbered = papper_document::reply::resolve_reply_markdown(
+        &expanded.text,
         &resolver,
         papper_document::reply::ReplyFormat::Html,
     )?;

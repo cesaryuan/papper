@@ -180,8 +180,10 @@ pub fn build(args: &crate::ReplyArgs) -> Result<()> {
                 .into(),
         ),
     );
+    let expanded =
+        papper_core::includes::expand_markdown_includes(markdown_without_yaml_header(&text), &reply)?;
     let resolved = resolve_reply_markdown(
-        markdown_without_yaml_header(&text),
+        &expanded.text,
         &ReplyResolver {
             manuscript: &manuscript,
             metadata: &metadata_path,

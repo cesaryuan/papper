@@ -212,8 +212,18 @@ each font slot, size, bold and spacing component through the paragraph style
 chain and document defaults. This avoids freezing cached run formatting or
 duplicating settings that the selected reference already supplies.
 
+`papper-core/src/includes.rs` (`expand_markdown_includes`) expands standalone
+`[]{t="include" path="..." heading-offset="..."}` (alias `src`) lines across
+manuscript, reply, and referenced manuscript inputs before Pandoc runs in the
+CLI and `papper-server`. Expansion strips included YAML headers, accumulates
+`heading-offset` across nested includes (clamping ATX headings to `1..=6`),
+rewrites relative image/Visio paths when assets live next to the included file,
+rejects missing files/cycles/unknown attributes, and feeds `included_files`
+into `papper-server` dependency/fingerprint tracking.
+
 `shared/directive_fallbacks.lua` resolves manuscript Divs carrying `t` before
-cross-references and citations, skipping cross-format `t="meta"` Divs. DOCX gets
+cross-references and citations, skipping cross-format `t="meta"` and
+`t="include"` Divs. DOCX gets
 a standalone empty directive span, so fallback headings and citations cannot
 affect numbering. Other writers receive the enclosed blocks.
 

@@ -31,6 +31,9 @@ def test_exported_directive_choices_render_through_the_public_cli(tmp_path: Path
     exported_json = json.loads(exported.stdout)
     element = exported_json["elementAttributes"]["emptySpan"]
     assert "meta" not in exported_json["elementAttributes"]["div"]["variants"]
+    assert "include" not in exported_json["elementAttributes"]["div"]["variants"]
+    (tmp_path / "chapters").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "chapters" / "01-intro.md").write_text("Included chapter body.\n", encoding="utf-8")
     directives = []
     page_fields = 0
     for kind, variant in element["variants"].items():
@@ -38,7 +41,8 @@ def test_exported_directive_choices_render_through_the_public_cli(tmp_path: Path
             required = (
                 ' instruction="PAGE"' if kind == "field"
                 else (' target="sec:intro"' if kind == "pageRef"
-                else (' key="title"' if kind == "meta" else ""))
+                else (' key="title"' if kind == "meta"
+                else (' path="chapters/01-intro.md"' if kind == "include" else "")))
             )
             directives.append(f'[]{{t="{spelling}"{required}}}')
             page_fields += kind == "pageNum"
@@ -51,6 +55,8 @@ def test_exported_directive_choices_render_through_the_public_cli(tmp_path: Path
                     attributes.setdefault("target", "sec:intro")
                 if kind == "meta":
                     attributes.setdefault("key", "title")
+                if kind == "include":
+                    attributes.setdefault("path", "chapters/01-intro.md")
                 # Alignment is meaningful only alongside an independent story.
                 if kind == "sectionBreak" and key in {"headerAlignment", "footerAlignment"}:
                     attributes[key.removesuffix("Alignment")] = "Story"
@@ -74,6 +80,7 @@ def test_exported_directive_choices_render_through_the_public_cli(tmp_path: Path
     body_text = "".join(document.element.itertext())
     assert f"{today.year}年{today.month}月{today.day}日" in body_text
     assert "Choices" in body_text
+    assert "Included chapter body." in body_text
 
 
 def build_insertions(executable: Path, source: Path, output: Path, *, postprocess: bool = True, target: str = "docx", reference: Path | None = None) -> subprocess.CompletedProcess:

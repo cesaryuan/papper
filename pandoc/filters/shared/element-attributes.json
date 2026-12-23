@@ -82,11 +82,19 @@
     }
   },
   "emptySpan": {
-    "description": "空 Span 指令 []{t=\"类型\"}；类型与属性名区分大小写。除 t=\"meta\" 在 DOCX、HTML、LaTeX 均生效外，其余为 DOCX 原生插入指令，其他输出格式移除",
+    "description": "空 Span 指令 []{t=\"类型\"}；类型与属性名区分大小写。除 t=\"meta\" 与 t=\"include\" 在 DOCX、HTML、LaTeX 均生效外，其余为 DOCX 原生插入指令，其他输出格式移除",
     "targets": ["docx"],
     "properties": {},
     "discriminator": "t",
     "variants": {
+      "include": {
+        "description": "在当前位置递归引入另一个 Markdown 文件（须独占一行，自动剥离被引用文件的 YAML 头部并改写相对图片与 Visio 路径）；适用于 DOCX、HTML、LaTeX",
+        "targets": ["docx", "html", "latex"],
+        "properties": {
+          "path": {"description": "必填，相对当前 Markdown 文件目录的子文件路径", "valueType": "string", "aliases": ["src"], "suggestions": ["chapters/01-intro.md"]},
+          "heading-offset": {"description": "可选，整数，整体调整被引入文件的标题级数（如 1 表示一级标题降为二级，默认 0）", "valueType": "integer", "suggestions": ["0", "1", "-1"]}
+        }
+      },
       "meta": {
         "description": "引用稿件 YAML 头部或 style.yml（pandocMetadata）中的元数据变量；支持点分路径与 0 起始数组索引，适用于 DOCX、HTML、LaTeX 及 DOCX 页眉页脚",
         "targets": ["docx", "html", "latex"],

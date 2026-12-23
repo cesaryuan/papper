@@ -1,0 +1,14 @@
+<html xmlns="http://www.w3.org/1999/xhtml"> <head> <meta charset="utf-8"> <meta content="width=device-width, initial-scale=1.0, user-scalable=yes" name="viewport"> <title>Multi-File Manuscript</title> </head> <body> <main> <header id="title-block-header"> <h1>Multi-File Manuscript</h1> </header> <h1 id="sec:intro">1 Introduction</h1> <p>Project P-INC introduces the setup in Figure <a href="#fig:ch1">1</a> and builds on Section <a href="#sec:method">1.2</a>.</p> <figure id="fig:ch1"> <img alt="Figure 1 Chapter 1 diagram" src="chapters/ch1/images/diagram.svg"> <figcaption aria-hidden="true">Figure 1 Chapter 1 diagram</figcaption> </figure> <h2 id="sec:details">1.1 Background Details</h2> <p>Nested includes inherit and accumulate <code>heading-offset</code>
+while
+literal
+examples
+stay
+untouched:</p> <div id="cb1">
+<pre>
+<code>
+<span id="cb1-1">
+<a aria-hidden="true" href="#cb1-1" tabindex="-1">
+</a>[]{t="include" path="not-expanded.md"}</span>
+</code>
+</pre>
+</div> <h2 id="sec:method">1.2 Method Overview</h2> <p>This chapter shares the same local image filename without colliding with Figure <a href="#fig:ch1">1</a>.</p> <figure id="fig:ch2"> <img alt="Figure 2 Chapter 2 diagram" src="chapters/ch2/images/diagram.svg"> <figcaption aria-hidden="true">Figure 2 Chapter 2 diagram</figcaption> </figure> </main> </body> </html>

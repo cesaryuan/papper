@@ -201,7 +201,31 @@ fn resolve_probe(
     if citations {
         args.push("--citeproc".into());
     }
-    args.extend([manuscript.as_os_str().to_owned(), probe.into_os_string()]);
+    let raw_manuscript = std::fs::read_to_string(manuscript)?
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let manuscript_body = papper_core::metadata::markdown_without_yaml_header(&raw_manuscript);
+    let manuscript_header_len = raw_manuscript.len() - manuscript_body.len();
+    let expanded_manuscript =
+        papper_core::includes::expand_markdown_includes(manuscript_body, manuscript)?;
+    let manuscript_input = if expanded_manuscript.included_files.is_empty() {
+        manuscript.to_path_buf()
+    } else {
+        let staged = work.join(format!("{sentinel}-manuscript.md"));
+        std::fs::write(
+            &staged,
+            format!(
+                "{}{}",
+                &raw_manuscript[..manuscript_header_len],
+                expanded_manuscript.text
+            ),
+        )?;
+        staged
+    };
+    args.extend([
+        manuscript_input.into_os_string(),
+        probe.into_os_string(),
+    ]);
     let result = engine.run(&args, &project, environment)?;
     let document: Value =
         serde_json::from_slice(&result.stdout).context("Invalid reply probe output")?;

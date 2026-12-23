@@ -172,6 +172,45 @@ a leading space in `sep` or `default`, use a character reference such as
 `docxFooter`, or `sectionBreak` stories), header/footer restrictions on
 footnotes and citations still apply to the expanded value.
 
+### Including Markdown Files
+
+Use a standalone empty span `[]{t="include" path="..."}` on its own line to
+insert another Markdown file into the manuscript before building. Unlike
+DOCX-only native insertions, `t="include"` works across DOCX, HTML, LaTeX,
+reviewer replies, and live HTML preview.
+
+```markdown
+[]{t="include" path="front/abstract.md"}
+
+[]{t="include" path="chapters/01-intro.md"}
+[]{t="include" path="chapters/02-method.md" heading-offset="1"}
+[]{t="include" src="back/appendix.md"}
+```
+
+| Option | Meaning |
+| --- | --- |
+| `path` | Required path to the included Markdown file, resolved relative to the file that contains the directive (alias: `src`). |
+| `heading-offset` | Optional integer shifting ATX heading levels (`#`–`######`) inside the included file and its nested includes, clamped to levels 1–6 (for example `1` turns `#` into `##`; defaults to `0`). |
+
+Included files are expanded recursively, so chapter files can include section
+files of their own. If an included file has its own YAML metadata header (for
+example so the chapter can also be built standalone), that header is stripped
+automatically while keeping the root manuscript's metadata, bibliography,
+numbering, and `t="meta"` variables active across the whole document.
+
+Relative Markdown image paths (`![](...)`) and `visio="..."` attributes inside
+an included file are resolved relative to that included file's directory when
+the asset exists there, allowing sibling chapters to keep independent
+`images/` folders even with identical filenames. If the asset exists only
+relative to the root manuscript directory, that shared root path is kept as-is.
+
+The directive must occupy its own line outside fenced code blocks; fenced Div
+wrappers (`::: {t="include"}`) are not used. Missing files, circular includes,
+unknown options, and invalid `heading-offset` values fail the build before
+replacing existing output. Cross-file footnotes share one document namespace,
+so prefer file-scoped footnote identifiers such as `[^ch1-1]` when splitting a
+manuscript across multiple files.
+
 ### DOCX Footer Page Numbers
 
 Define footer text and dynamic page numbers in `papperSettings.docxFooter` when
@@ -540,9 +579,10 @@ Formatting below.
 ## DOCX Native Insertions
 
 Use an empty span `[]{t="..."}` to insert a Word feature in DOCX. HTML and
-LaTeX display nothing for an empty span (except `[]{t="meta" key="..."}`, which
-expands across DOCX, HTML, and LaTeX; see
-[Metadata Variables](#metadata-variables)). To supply alternative content for
+LaTeX display nothing for an empty span (except `[]{t="meta" key="..."}` and
+`[]{t="include" path="..."}`, which expand across DOCX, HTML, and LaTeX; see
+[Metadata Variables](#metadata-variables) and
+[Including Markdown Files](#including-markdown-files)). To supply alternative content for
 other formats, put the same attributes on a fenced Div in the manuscript body.
 The Div acts like a standalone directive in DOCX. Type and option names are
 case-sensitive. Unknown types, unknown options, nonempty directive spans and

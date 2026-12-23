@@ -3,6 +3,7 @@
 pub mod configuration;
 pub mod element_attributes;
 mod embedded;
+pub mod includes;
 pub mod metadata;
 pub mod page_margins;
 pub mod paragraph_borders;
