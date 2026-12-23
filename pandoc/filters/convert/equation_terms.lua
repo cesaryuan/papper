@@ -151,6 +151,10 @@ local function recover_table(tbl, external_label)
       blocks = description_without_separator(blocks)
       if not blocks then return nil end
     end
+    -- Use Plain for single-paragraph descriptions so standalone Markdown writes stay compact.
+    if #blocks == 1 and blocks[1].t == 'Para' then
+      blocks = {pandoc.Plain(blocks[1].content)}
+    end
     entries[#entries + 1] = {symbol, {blocks}}
   end
   if label_remaining ~= 0 then return nil end

@@ -31,6 +31,88 @@ local function escape_ascii_quotes(node)
   })
 end
 
+--- Format .equation-terms fenced Divs compactly without extra blank lines after
+--- the opening fence or between each symbol and its `: description` line.
+--- For example:
+---   ::: equation-terms
+---   $\mathbf{K}$
+---   : 整体刚度矩阵；
+---
+---   $\mathbf{u}$
+---   : 结构响应向量。
+---   :::
+local function indent_lines(text, first_prefix, rest_prefix)
+  local lines, index = {}, 0
+  for line in (text .. '\n'):gmatch('(.-)\n') do
+    index = index + 1
+    if index == 1 then
+      lines[index] = line ~= '' and (first_prefix .. line) or first_prefix:gsub('%s+$', '')
+    else
+      lines[index] = line ~= '' and (rest_prefix .. line) or ''
+    end
+  end
+  return table.concat(lines, '\n')
+end
+
+--- Render a fenced Div header matching Pandoc's concise class-only or braced syntax.
+local function div_fence_header(attr)
+  local has_id = attr.identifier ~= ''
+  local keys = {}
+  for key in pairs(attr.attributes) do keys[#keys + 1] = key end
+  if not has_id and #keys == 0 and #attr.classes == 1 then
+    return attr.classes[1]
+  end
+  local parts = {}
+  if has_id then parts[#parts + 1] = '#' .. attr.identifier end
+  for _, class in ipairs(attr.classes) do
+    parts[#parts + 1] = '.' .. class
+  end
+  table.sort(keys)
+  for _, key in ipairs(keys) do
+    parts[#parts + 1] = key .. '=' .. fields.quote(attr.attributes[key])
+  end
+  return '{' .. table.concat(parts, ' ') .. '}'
+end
+
+--- Compact all .equation-terms Divs into RawBlock Markdown right before Pandoc serializes output.
+local function compact_equation_terms(document)
+  return document:walk({
+    Div = function(div)
+      if not div.classes:includes('equation-terms')
+        or #div.content ~= 1 or div.content[1].t ~= 'DefinitionList' then
+        return nil
+      end
+      local items = {}
+      for _, entry in ipairs(div.content[1].content) do
+        local term_md = pandoc.write(pandoc.Pandoc({pandoc.Plain(entry[1])}), writer, {wrap_text='none'})
+          :gsub('\r\n', '\n'):gsub('\r', '\n'):gsub('%s+$', '')
+        local def_parts = {}
+        for _, blocks in ipairs(entry[2]) do
+          local rendered_blocks = {}
+          for idx, block in ipairs(blocks) do
+            local serialized = pandoc.write(pandoc.Pandoc({block}), writer, {wrap_text='none'})
+              :gsub('\r\n', '\n'):gsub('\r', '\n'):gsub('%s+$', '')
+            if idx == 1 then
+              rendered_blocks[idx] = indent_lines(serialized, ': ', '  ')
+            else
+              rendered_blocks[idx] = indent_lines(serialized, '  ', '  ')
+            end
+          end
+          def_parts[#def_parts + 1] = table.concat(rendered_blocks, '\n\n')
+        end
+        items[#items + 1] = term_md .. '\n' .. table.concat(def_parts, '\n\n')
+      end
+      local body = table.concat(items, '\n\n')
+      local fence_len = 3
+      for colons in ('\n' .. body):gmatch('\n(:+)') do
+        if #colons >= fence_len then fence_len = #colons + 1 end
+      end
+      local fence = string.rep(':', fence_len)
+      return pandoc.RawBlock('markdown', fence .. ' ' .. div_fence_header(div.attr) .. '\n' .. body .. '\n' .. fence)
+    end,
+  })
+end
+
 --- Serialize story content without adding local paragraph-alignment blocks.
 local function story_content(stories, id)
   if not id then return '' end
@@ -75,7 +157,7 @@ function Pandoc(document)
   document = borders.restore(document)
   document = names.publish(document)
   local metadata = document.meta['papper-convert-layout']
-  if not metadata then return escape_ascii_quotes(document) end
+  if not metadata then return compact_equation_terms(escape_ascii_quotes(document)) end
   document.meta['papper-convert-layout'] = nil
   local manifest = pandoc.json.decode(pandoc.utils.stringify(metadata), false)
   local stories, body, active = {}, pandoc.Blocks {}, nil
@@ -122,7 +204,7 @@ function Pandoc(document)
         section_fragment(manifest.sections[record.section], record.section, manifest, stories))
     end
   end})
-  document = escape_ascii_quotes(document)
+  document = compact_equation_terms(escape_ascii_quotes(document))
   if has_empty then
     -- Pandoc omits empty metadata strings entirely. A missing footer content
     -- inherits the bundled page number, so write the header with placeholders
