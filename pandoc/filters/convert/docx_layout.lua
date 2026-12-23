@@ -456,12 +456,13 @@ function Pandoc(document)
     insert_marker(picture, marker({imageGap=cover.blank_spacing(blank, styles, property)}))
     image_count = image_count + 1
   end)
+  local baselines = reuse.baselines(document.meta, styles_from)
   local covers = {}
   cover.mark(body, sections, styles, property, heading_level, insert_marker, function(record)
     covers[#covers+1] = record
     return marker(record)
-  end)
-  local direct_count, generated = reuse.collect(document.meta, body, styles, property, heading_level, covers, insert_marker, marker)
+  end, baselines)
+  local direct_count, generated = reuse.collect(document.meta, body, styles, property, heading_level, covers, insert_marker, marker, baselines)
   local numbered = outline.import(document.meta, body, entries['word/numbering.xml'], function(paragraph, name)
     return property(paragraph, name, styles)
   end)

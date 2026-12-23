@@ -1,11 +1,13 @@
--- Import local typography on leading title sheets and standalone declaration/statement
--- sheets (e.g. copyright/originality declarations with centered subheadings, intentional
--- blank lines, and right-aligned signature lines), leaving ordinary prose editable.
--- For example, a centered 24 pt line after three empty Word paragraphs becomes a
--- formatted Markdown Div with a single paragraphSpacing.before attribute.
+-- Import local typography on leading title sheets and back-matter layout/form/list
+-- sheets (e.g. copyright/originality declarations, resumes, and publication lists),
+-- leaving core numbered chapters and ordinary long prose clean and editable.
+-- Back-matter layout sheets are diffed against the effective Body Text style so only
+-- genuinely non-default attributes (such as flush-left/hanging indents or centered
+-- subheadings) are emitted.
 local xml = dofile(pandoc.path.join {pandoc.path.directory(PANDOC_SCRIPT_FILE), 'docx_layout_xml.lua'})
 local cover = {}
 local names = dofile(pandoc.path.join {pandoc.path.directory(PANDOC_SCRIPT_FILE), 'docx_layout_names.lua'})
+local reuse = dofile(pandoc.path.join {pandoc.path.directory(PANDOC_SCRIPT_FILE), 'docx_layout_reuse.lua'})
 
 --- Read an optional Word property including namespaced attributes.
 local function attr(node, key)
@@ -201,14 +203,160 @@ local function layout_table(tbl, styles)
   return attrs, cells
 end
 
---- Recover standalone statement/declaration sheets (e.g. originality declarations)
---- that begin with one unnumbered Level-1 heading and use blank paragraphs plus
---- centered subheadings or right-aligned signature lines for page layout.
-local function mark_statement_sheets(body, sections, styles, property, heading_level, insert_marker, marker, first_index)
-  for index = first_index, #sections do
+--- Return true when a table has no visible table, style, or cell borders.
+local function table_is_borderless(tbl, styles)
+  local function visible(borders)
+    if not borders then return false end
+    for _, edge in ipairs(borders.children) do
+      if type(edge) == 'table' then
+        local val = attr(edge)
+        if val and val ~= 'none' and val ~= 'nil' then
+          local sz = tonumber(attr(edge, 'sz') or '')
+          if not sz or sz > 0 then return true end
+        end
+      end
+    end
+    return false
+  end
+  local props = xml.child(tbl, 'tblPr')
+  if visible(xml.child(props, 'tblBorders')) then return false end
+  local style_node = xml.child(props, 'tblStyle')
+  if style_node then
+    local id, seen = attr(style_node), {}
+    while id do
+      local style = styles[id]
+      if not style then return false end
+      if seen[style] then break end
+      seen[style] = true
+      if visible(xml.child(xml.child(style, 'tblPr'), 'tblBorders')) then return false end
+      for _, child in ipairs(style.children) do
+        if xml.is(child, 'tblStylePr') then
+          if visible(xml.child(xml.child(child, 'tblPr'), 'tblBorders'))
+            or visible(xml.child(xml.child(child, 'tcPr'), 'tcBorders')) then
+            return false
+          end
+        end
+      end
+      id = attr(xml.child(style, 'basedOn'))
+    end
+  end
+  for _, row in ipairs(tbl.children) do
+    if xml.is(row, 'tr') then
+      for _, cell in ipairs(row.children) do
+        if xml.is(cell, 'tc') and visible(xml.child(xml.child(cell, 'tcPr'), 'tcBorders')) then
+          return false
+        end
+      end
+    end
+  end
+  return true
+end
+
+--- Compute editable paragraph properties for back-matter layout sheets, keeping auto
+--- line-spacing multipliers and hanging indents so style diffing against Body Text works cleanly.
+local function back_matter_paragraph(p, styles, property, pitch)
+  local size, chinese, western = typography(p, styles)
+  local spacing = property(p, 'spacing', styles)
+  local rule = attr(spacing, 'lineRule') or 'auto'
+  local line = tonumber(attr(spacing, 'line') or '') or 240
+  local before = (tonumber(attr(spacing, 'before') or '') or 0) / 20
+  local after = (tonumber(attr(spacing, 'after') or '') or 0) / 20
+  local cjk = xml.text(p):find('[\128-\255]') or (western and western:find('[\128-\255]'))
+  local natural = size * (cjk and 1.29 or 1.15)
+  local grid = property(p, 'snapToGrid', styles)
+  if pitch and pitch > 0 and (not grid or xml.enabled(grid)) then
+    natural = math.ceil(natural / pitch) * pitch
+  end
+  local height = rule == 'auto' and natural * line / 240 or line / 20
+  if rule == 'atLeast' then height = math.max(natural, height) end
+  local align = attr(property(p, 'jc', styles)) or 'left'
+  local attrs = {
+    alignment = ({both='justify', start='left', ['end']='right', center='center',
+      distribute='distribute', right='right'})[align] or 'left',
+    fontSize = pt(size),
+  }
+  if rule == 'exact' and line > 0 then
+    attrs.lineSpacing = pt(line / 20)
+  elseif rule == 'auto' and line > 0 then
+    attrs.lineSpacing = ('%.8g'):format(line / 240)
+  end
+  if chinese then attrs['fontFamily.chinese'] = chinese end
+  if western then attrs['fontFamily.western'] = western end
+  local indent = property(p, 'ind', styles)
+  local hanging = tonumber(attr(indent, 'hanging') or '') or 0
+  local left = tonumber(attr(indent, 'left') or '') or 0
+  local flc = tonumber(attr(indent, 'firstLineChars') or '')
+  local fl = tonumber(attr(indent, 'firstLine') or '') or 0
+  local is_hanging, is_flush = false, false
+  if hanging > 0 then
+    attrs['indentation.hanging'] = pt(hanging / 20)
+    if left > 0 then attrs['indentation.left'] = pt(left / 20) end
+    is_hanging = true
+  elseif flc ~= nil then
+    attrs.firstLineIndentChars = ('%g'):format(flc / 100)
+    if flc == 0 then is_flush = true end
+  elseif fl > 0 then
+    attrs['indentation.firstLine'] = pt(fl / 20)
+  else
+    attrs.firstLineIndentChars = '0'
+  end
+  return attrs, height, before, after, is_hanging, is_flush
+end
+
+--- Detect whether a section contains a Zotero/CSL bibliography field.
+local function has_bibliography_field(body, sec_start, sec_end)
+  for i = sec_start, sec_end do
+    local node = body.children[i]
+    if xml.is(node, 'p') then
+      local found = false
+      xml.walk(node, function(child)
+        if found then return end
+        if xml.is(child, 'instrText') then
+          local txt = table.concat(child.children):upper()
+          if txt:find('ZOTERO_BIBL', 1, true) or txt:find('CSL_BIBLIOGRAPHY', 1, true) then
+            found = true
+          end
+        end
+      end)
+      if found then return true end
+    end
+  end
+  return false
+end
+
+--- Structural zoning: find the last section containing a numbered Level-1 chapter heading
+--- so core numbered chapters stay semantic-first while back-matter sheets can be classified.
+local function last_numbered_chapter_section(body, sections, styles, property, heading_level)
+  local last_numbered = 0
+  for index, section in ipairs(sections) do
+    local sec_start = index == 1 and 1 or sections[index - 1].ending + 1
+    for i = sec_start, section.ending do
+      local node = body.children[i]
+      if xml.is(node, 'p') and xml.text(node):find('%S')
+        and heading_level(node, styles) == 1
+        and property(node, 'numPr', styles) ~= nil then
+        last_numbered = index
+        break
+      end
+    end
+  end
+  return last_numbered
+end
+
+--- Recover back-matter layout/form/list sheets (e.g. originality declarations, resumes,
+--- and publication lists) after the last numbered chapter, diffing every paragraph
+--- against the effective Body Text baseline so ordinary prose stays unwrapped.
+local function mark_back_matter_sheets(body, sections, styles, property, heading_level, insert_marker, marker, first_index, baselines)
+  local last_numbered = last_numbered_chapter_section(body, sections, styles, property, heading_level)
+  local start_index = math.max(first_index, last_numbered + 1)
+  local body_base = baselines and baselines['Body Text'] or nil
+  for index = start_index, #sections do
     local section = sections[index]
     local sec_start = index == 1 and 1 or sections[index - 1].ending + 1
     if section.kind == 'continuous' or (index < #sections and sections[index + 1].kind == 'continuous') then
+      goto next_section
+    end
+    if has_bibliography_field(body, sec_start, section.ending) then
       goto next_section
     end
     local last = body.children[section.ending]
@@ -216,11 +364,22 @@ local function mark_statement_sheets(body, sections, styles, property, heading_l
     local grid = xml.child(sect_props, 'docGrid')
     local pitch = attr(grid, 'type') and attr(grid, 'type') ~= 'default' and tonumber(attr(grid, 'linePitch') or '')
     pitch = pitch and pitch / 20 or nil
-    local seen_h1, items, blank, gap, styled_layout = false, {}, 0, 0, false
+    local seen_h1, items, blank, gap = false, {}, 0, 0
+    local styled_layout, hanging_count, flush_count = false, 0, 0
+    local tbl_count, borderless_tbl_count = 0, 0
     for i = sec_start, section.ending do
       local node = body.children[i]
-      if xml.is(node, 'tbl') then goto next_section end
-      if xml.is(node, 'p') then
+      if xml.is(node, 'tbl') then
+        if not seen_h1 then goto next_section end
+        tbl_count = tbl_count + 1
+        if table_is_borderless(node, styles) then
+          borderless_tbl_count = borderless_tbl_count + 1
+        else
+          goto next_section
+        end
+        -- Blank lines before a table do not attach to the following paragraph after the table.
+        gap = 0
+      elseif xml.is(node, 'p') then
         local level = heading_level(node, styles)
         local has_text = xml.text(node):find('%S') ~= nil
         if not seen_h1 then
@@ -239,12 +398,14 @@ local function mark_statement_sheets(body, sections, styles, property, heading_l
               or xml.is(v, 'br') or xml.is(v, 'pict') then unsupported = true end
           end)
           if unsupported then goto next_section end
-          local attrs, height, before, after = paragraph(node, styles, property, pitch, false, true)
+          local attrs, height, before, after, is_hanging, is_flush = back_matter_paragraph(node, styles, property, pitch)
           if has_text then
             local sz = tonumber(attrs.fontSize:match('^[%d.]+')) or 0
             if (attrs.alignment == 'center' and sz >= 14) or attrs.alignment == 'right' then
               styled_layout = true
             end
+            if is_hanging then hanging_count = hanging_count + 1 end
+            if is_flush then flush_count = flush_count + 1 end
             attrs['paragraphSpacing.before'], attrs['paragraphSpacing.after'] = pt(before + gap), pt(after)
             items[#items + 1], gap = {p=node, attrs=attrs}, 0
           else
@@ -253,14 +414,29 @@ local function mark_statement_sheets(body, sections, styles, property, heading_l
         end
       end
     end
-    if seen_h1 and styled_layout and blank >= 3 and #items >= 2 and #items <= 20 then
-      for _, item in ipairs(items) do
-        item.p.coverLayout = true
-        if item.attrs.alignment == 'right' or item.attrs.alignment == 'center' then
-          strip_left_indent(item.p)
-        end
+    if not seen_h1 or #items == 0 or #items > 60 then goto next_section end
+    -- Three structural layout signals (excluding pure long-prose sections like 结论/致谢
+    -- and ordinary unnumbered English chapters whose paragraphs are naturally flush-left):
+    local body_has_indent = body_base and (tonumber(body_base.firstLineIndentChars or '0') or 0) > 0
+    local is_statement = tbl_count == 0 and styled_layout and blank >= 3 and #items >= 2 and #items <= 20
+    local is_resume = borderless_tbl_count >= 1 and borderless_tbl_count == tbl_count and #items <= 20
+    local is_list_sheet = tbl_count == 0 and #items >= 3 and (
+      hanging_count * 2 >= #items
+      or (last_numbered > 0 and body_has_indent and (hanging_count + flush_count) * 5 >= #items * 3)
+    )
+    if not (is_statement or is_resume or is_list_sheet) then goto next_section end
+    for _, item in ipairs(items) do
+      item.p.coverLayout = true
+      local align = item.attrs.alignment
+      if align == 'right' or align == 'center' then
+        strip_left_indent(item.p)
+      end
+      if is_statement then
         preserve_multi_spaces(item.p)
-        insert_marker(item.p, marker({cover=item.attrs}))
+      end
+      local diffed = reuse.diff(item.attrs, body_base)
+      if next(diffed) then
+        insert_marker(item.p, marker({cover=diffed}))
       end
     end
     ::next_section::
@@ -268,7 +444,7 @@ local function mark_statement_sheets(body, sections, styles, property, heading_l
 end
 
 --- Look for isolated, spacious title sheets before the first heading, regardless of language.
-function cover.mark(body, sections, styles, property, heading_level, insert_marker, marker)
+function cover.mark(body, sections, styles, property, heading_level, insert_marker, marker, baselines)
   local start, next_section = 1, 1
   for index, section in ipairs(sections) do
     next_section = index
@@ -283,7 +459,7 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
       local node = body.children[i]
       if xml.is(node,'p') then
         if heading_level(node,styles) or xml.child(xml.child(node,'pPr'),'numPr') then
-          mark_statement_sheets(body, sections, styles, property, heading_level, insert_marker, marker, index)
+          mark_back_matter_sheets(body, sections, styles, property, heading_level, insert_marker, marker, index, baselines)
           return
         end
         local unsupported = false
@@ -292,7 +468,7 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
             or xml.is(v,'pict') then unsupported = true end
         end)
         if unsupported then
-          mark_statement_sheets(body, sections, styles, property, heading_level, insert_marker, marker, index)
+          mark_back_matter_sheets(body, sections, styles, property, heading_level, insert_marker, marker, index, baselines)
           return
         end
         local attrs, height, before, after = paragraph(node,styles,property,pitch)
@@ -307,7 +483,7 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
       elseif xml.is(node,'tbl') then
         local attrs, cells = layout_table(node,styles)
         if not attrs then
-          mark_statement_sheets(body, sections, styles, property, heading_level, insert_marker, marker, index)
+          mark_back_matter_sheets(body, sections, styles, property, heading_level, insert_marker, marker, index, baselines)
           return
         end
         if previous and gap > 0 then previous.attrs['paragraphSpacing.after'] = pt(previous.after+gap) end
@@ -335,7 +511,7 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
     end
     start, next_section = section.ending+1, index+1
   end
-  mark_statement_sheets(body, sections, styles, property, heading_level, insert_marker, marker, next_section)
+  mark_back_matter_sheets(body, sections, styles, property, heading_level, insert_marker, marker, next_section, baselines)
 end
 
 --- Keep output stable across Lua hash seeds.

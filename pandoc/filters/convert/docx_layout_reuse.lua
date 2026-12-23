@@ -1,14 +1,195 @@
--- Share long, identical paragraph formats across title sheets and plain body text.
+-- Share long, identical paragraph formats across title sheets, back-matter layout
+-- sheets, and plain body text, after removing attributes already matched by the
+-- effective Body Text / Table Text baseline.
 -- For example, repeated title-sheet cells can use custom-style="Imported 1"
--- with one docxStyle definition inheriting Table Text. Keep isolated exceptions local.
+-- with one docxStyle definition inheriting Table Text, while body paragraphs whose
+-- direct formatting merely duplicates Body Text emit no wrapper at all.
 local directory = pandoc.path.directory(PANDOC_SCRIPT_FILE)
 local xml = dofile(pandoc.path.join {directory, 'docx_layout_xml.lua'})
 local names = dofile(pandoc.path.join {directory, 'docx_layout_names.lua'})
+local spacing_mod = dofile(pandoc.path.join {directory, 'docx_layout_spacing.lua'})
 local reuse = {}
+
+local font_aliases = {
+  simsun='宋体', nsimsun='新宋体', simhei='黑体', kaiti='楷体', fangsong='仿宋',
+  ['microsoft yahei']='微软雅黑', dengxian='等线',
+}
+
+--- Normalize localized East Asian font aliases and ASCII case for baseline comparison.
+local function font_key(name)
+  if not name then return nil end
+  local lower = tostring(name):lower()
+  return font_aliases[lower] or lower
+end
+
+--- Parse a length string in pt into a number for tolerant baseline comparison.
+local function parse_pt(value)
+  if type(value) == 'number' then return value end
+  if type(value) ~= 'string' then return nil end
+  local n = tonumber(value:match('^([%d.]+)%s*pt$'))
+  return n
+end
+
+--- Parse a lineSpacing string as either exact pt or an auto multiplier.
+local function parse_line(value)
+  if value == nil then return nil end
+  local text = tostring(value)
+  local pt_val = parse_pt(text)
+  if pt_val then return 'exact', pt_val end
+  local mult = tonumber(text)
+  if mult then return 'auto', mult end
+end
 
 --- Read a simple attribute without treating an omitted value as an explicit zero.
 local function attr(node, key)
   if node then return xml.attr(node, key or 'val') end
+end
+
+--- Resolve one named paragraph style from reference.docx plus meta overrides into flat keys.
+local function resolve_reference_baseline(ref_styles, style_name, meta_styles, aliases)
+  local base = {}
+  local target
+  if ref_styles then
+    for id, name in pairs(ref_styles.names) do
+      if name:lower() == style_name:lower() then target = ref_styles[id]; break end
+    end
+  end
+  if target then
+    -- Resolve alignment, spacing, indentation, and run defaults through basedOn chain.
+    local function resolve_ppr(prop_name)
+      local cur, seen = target, {}
+      while cur and not seen[cur] do
+        seen[cur] = true
+        local node = xml.child(xml.child(cur, 'pPr'), prop_name)
+        if node then return node end
+        cur = ref_styles[attr(xml.child(cur, 'basedOn'))]
+      end
+      return xml.child(ref_styles.defaults, prop_name)
+    end
+    local jc = resolve_ppr('jc')
+    local align = attr(jc)
+    base.alignment = ({both='justify', start='left', ['end']='right', left='left',
+      right='right', center='center', distribute='distribute'})[align] or 'left'
+    local sp = spacing_mod.resolve(nil, target, ref_styles)
+    local line = tonumber(sp.line or '')
+    local rule = sp.lineRule or 'auto'
+    if line and line > 0 then
+      if rule == 'exact' then base.lineSpacing = ('%gpt'):format(line / 20)
+      elseif rule == 'auto' then base.lineSpacing = ('%.8g'):format(line / 240) end
+    end
+    base['paragraphSpacing.before'] = ('%gpt'):format((tonumber(sp.before or '') or 0) / 20)
+    base['paragraphSpacing.after'] = ('%gpt'):format((tonumber(sp.after or '') or 0) / 20)
+    local ind = resolve_ppr('ind')
+    local flc = tonumber(attr(ind, 'firstLineChars') or '')
+    if flc and flc > 0 then base.firstLineIndentChars = tostring(flc / 100)
+    else base.firstLineIndentChars = '0' end
+    base['indentation.left'] = ('%gpt'):format((tonumber(attr(ind, 'left') or '') or 0) / 20)
+    base['indentation.right'] = ('%gpt'):format((tonumber(attr(ind, 'right') or '') or 0) / 20)
+    local size, chinese, western
+    local cur, seen = target, {}
+    while cur and not seen[cur] do
+      seen[cur] = true
+      local rpr = xml.child(cur, 'rPr')
+      local fonts = xml.child(rpr, 'rFonts')
+      size = size or attr(xml.child(rpr, 'sz'))
+      chinese = chinese or attr(fonts, 'eastAsia')
+      western = western or attr(fonts, 'ascii') or attr(fonts, 'hAnsi')
+      cur = ref_styles[attr(xml.child(cur, 'basedOn'))]
+    end
+    local rdef = ref_styles.run_defaults
+    if rdef then
+      local fonts = xml.child(rdef, 'rFonts')
+      size = size or attr(xml.child(rdef, 'sz'))
+      chinese = chinese or attr(fonts, 'eastAsia')
+      western = western or attr(fonts, 'ascii') or attr(fonts, 'hAnsi')
+    end
+    if tonumber(size or '') then base.fontSize = ('%gpt'):format(tonumber(size) / 2) end
+    if chinese then base['fontFamily.chinese'] = chinese end
+    if western then base['fontFamily.western'] = western end
+  end
+  -- Overlay overrides already recorded in meta.papperSettings.docxStyle (e.g. Body Text lineSpacing).
+  if meta_styles then
+    for _, key in ipairs(aliases) do
+      local entry = meta_styles[key]
+      if type(entry) == 'table' then
+        for field, val in pairs(entry) do
+          if field == 'fontFamily' and type(val) == 'table' then
+            for slot, fv in pairs(val) do
+              base['fontFamily.' .. slot] = pandoc.utils.stringify(fv)
+            end
+          elseif field == 'paragraphSpacing' and type(val) == 'table' then
+            for side, sv in pairs(val) do
+              base['paragraphSpacing.' .. side] = pandoc.utils.stringify(sv)
+            end
+          elseif field == 'indentation' and type(val) == 'table' then
+            for side, iv in pairs(val) do
+              base['indentation.' .. side] = pandoc.utils.stringify(iv)
+            end
+          else
+            base[field] = pandoc.utils.stringify(val)
+          end
+        end
+      end
+    end
+  end
+  return base
+end
+
+--- Compute effective Body Text and Table Text baselines from the staged build reference and YAML meta.
+function reuse.baselines(meta, styles_from)
+  local ref_styles
+  local path = os.getenv('PAPPER_CONVERT_TOC_REFERENCE')
+  if path and styles_from then
+    local ok, bytes = pcall(pandoc.system.read_file, path, true)
+    if ok and bytes then
+      for _, part in ipairs(pandoc.zip.Archive(bytes).entries) do
+        if part.path == 'word/styles.xml' then
+          ref_styles = styles_from(part:contents())
+          break
+        end
+      end
+    end
+  end
+  local meta_styles = meta and meta.papperSettings and meta.papperSettings.docxStyle or nil
+  return {
+    ['Body Text'] = resolve_reference_baseline(ref_styles, 'Body Text', meta_styles, {'Body Text', '正文文本'}),
+    ['Table Text'] = resolve_reference_baseline(ref_styles, 'Table Text', meta_styles, {'Table Text', '表格文本'}),
+  }
+end
+
+--- Strip attributes from `attrs` that already match the effective baseline style.
+function reuse.diff(attrs, base)
+  if not attrs or not base or not next(base) then return attrs end
+  local out = {}
+  for key, value in pairs(attrs) do
+    local bval = base[key]
+    local same = false
+    if key == 'fontFamily.chinese' or key == 'fontFamily.western' then
+      same = bval ~= nil and font_key(value) == font_key(bval)
+    elseif key == 'fontSize' or key == 'paragraphSpacing.before' or key == 'paragraphSpacing.after'
+      or key == 'indentation.left' or key == 'indentation.right' then
+      local a, b = parse_pt(value), parse_pt(bval)
+      same = a ~= nil and b ~= nil and math.abs(a - b) < 0.05
+    elseif key == 'indentation.hanging' then
+      local a = parse_pt(value)
+      same = a ~= nil and a < 0.05
+    elseif key == 'indentation.firstLine' then
+      local a = parse_pt(value)
+      local b_flc = tonumber(base.firstLineIndentChars or '0') or 0
+      same = a ~= nil and a < 0.05 and b_flc < 0.01
+    elseif key == 'firstLineIndentChars' then
+      local a, b = tonumber(value), tonumber(bval)
+      same = a ~= nil and b ~= nil and math.abs(a - b) < 0.01
+    elseif key == 'lineSpacing' then
+      local ak, av = parse_line(value)
+      local bk, bv = parse_line(bval)
+      same = ak ~= nil and ak == bk and math.abs(av - bv) < (ak == 'auto' and 0.005 or 0.05)
+    else
+      same = bval ~= nil and tostring(value) == tostring(bval)
+    end
+    if not same then out[key] = value end
+  end
+  return out
 end
 
 --- Preserve Word's exact spacing and indent lengths in points.
@@ -124,7 +305,7 @@ local function worthwhile(group, name, style)
 end
 
 --- Promote only formats whose repeated uses save space. Unmatched prose follows normal import.
-function reuse.collect(meta, body, styles, property, heading_level, covers, insert_marker, marker)
+function reuse.collect(meta, body, styles, property, heading_level, covers, insert_marker, marker, baselines)
   local groups, order = {}, {}
   --- Keep XML paragraphs outside the serializable layout records.
   local function add(attrs, base, entry)
@@ -140,10 +321,16 @@ function reuse.collect(meta, body, styles, property, heading_level, covers, inse
   for _, record in ipairs(covers) do
     add(record.cover, record.inCell and 'Table Text' or 'Body Text', {record=record})
   end
+  local body_base = baselines and baselines['Body Text'] or nil
   for _, p in ipairs(body.children) do
     if type(p)=='table' then
       local attrs = direct(p, styles, property, heading_level)
-      if attrs and next(attrs) then add(attrs,'Body Text',{paragraph=p}) end
+      if attrs and next(attrs) then
+        -- Skip paragraphs whose direct formatting merely duplicates effective Body Text.
+        if next(reuse.diff(attrs, body_base)) then
+          add(attrs, 'Body Text', {paragraph=p})
+        end
+      end
     end
   end
   local result = meta.papperSettings.docxStyle or {}

@@ -1370,10 +1370,29 @@ def test_convert_preserves_chinese_quotes_borderless_tables_and_declaration_shee
     doc.add_heading("绪 论", level=1)
     body_p = doc.add_paragraph("本文提出使用“扰乱单位阵”和“三好学生”等中文引号示例，用于验证弯引号配对。")
     body_p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    # Direct formatting that duplicates effective Chinese Body Text (12pt, justify, 2ch, 1.5)
+    # must not generate a redundant Imported N style in main prose.
+    for i in range(6):
+        dup = doc.add_paragraph(f"重复直接格式的正文段落 {i}，用于验证相对基线去重逻辑。")
+        dup.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+        dup.paragraph_format.line_spacing = 1.5
+        ind = dup._p.get_or_add_pPr().get_or_add_ind()
+        ind.set(qn("w:firstLineChars"), "200")
+        dup.runs[0].font.size = Pt(12)
     bordered = doc.add_table(rows=1, cols=2)
     bordered.style = "Table Grid"
     bordered.cell(0, 0).text = "项目"
     bordered.cell(0, 1).text = "数值"
+
+    # Back-matter hanging-indent publication list.
+    doc.add_section(WD_SECTION_START.NEW_PAGE)
+    doc.add_heading("攻读博士期间发表的论文", level=1)
+    for i in range(1, 5):
+        item = doc.add_paragraph(f"[{i}] Author A. Paper title {i}. Journal, 2025.")
+        item.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+        ind = item._p.get_or_add_pPr().get_or_add_ind()
+        ind.set(qn("w:left"), "630")
+        ind.set(qn("w:hanging"), "630")
 
     # Standalone declaration sheet with blank-line spacing, centered subheading, and right-aligned signature line.
     doc.add_section(WD_SECTION_START.NEW_PAGE)
@@ -1394,6 +1413,9 @@ def test_convert_preserves_chinese_quotes_borderless_tables_and_declaration_shee
     # Back-matter section with a captionless borderless layout table (e.g. resume education table).
     doc.add_section(WD_SECTION_START.NEW_PAGE)
     doc.add_heading("个人简历", level=1)
+    intro = doc.add_paragraph("个人基本信息顶格段落。")
+    intro.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    intro._p.get_or_add_pPr().get_or_add_ind().set(qn("w:firstLineChars"), "0")
     resume_tbl = doc.add_table(rows=1, cols=2)
     resume_tbl.cell(0, 0).text = "2019.09 - 2026.03"
     resume_tbl.cell(0, 1).text = "哈尔滨工业大学"
@@ -1405,6 +1427,9 @@ def test_convert_preserves_chinese_quotes_borderless_tables_and_declaration_shee
     md = (out / "thesis_snippet.md").read_text(encoding="utf-8")
     assert "“扰乱单位阵”" in md and "“三好学生”" in md
     assert "> 作者签名" not in md
+    # Main prose paragraphs duplicating Body Text must not be wrapped in custom-style.
+    intro_section = md.split("# 攻读博士期间发表的论文", 1)[0]
+    assert "custom-style=" not in intro_section
 
     rebuilt_path = out / "rebuilt.docx"
     run_papper(rust_executable, out, "build", "docx", "thesis_snippet.md", "--no-mathtype", "-o", str(rebuilt_path))
@@ -1412,6 +1437,12 @@ def test_convert_preserves_chinese_quotes_borderless_tables_and_declaration_shee
 
     quote_para = next(p for p in rebuilt.paragraphs if "扰乱单位阵" in p.text)
     assert quote_para.text.count("“") == 2 and quote_para.text.count("”") == 2
+
+    pub_p = next(p for p in rebuilt.paragraphs if "Paper title 1" in p.text)
+    pub_ind = pub_p._p.find(qn("w:pPr") + "/" + qn("w:ind"))
+    if pub_ind is None and pub_p.style is not None:
+        pub_ind = pub_p.style.element.find(qn("w:pPr") + "/" + qn("w:ind"))
+    assert pub_ind is not None and pub_ind.get(qn("w:hanging")) == "630"
 
     sub_p = next(p for p in rebuilt.paragraphs if p.text == "学位论文原创性声明")
     assert sub_p.alignment == WD_ALIGN_PARAGRAPH.CENTER
@@ -1421,6 +1452,11 @@ def test_convert_preserves_chinese_quotes_borderless_tables_and_declaration_shee
     sig_p = next(p for p in rebuilt.paragraphs if p.text.startswith("作者签名："))
     assert sig_p.alignment == WD_ALIGN_PARAGRAPH.RIGHT
     assert "\u00a0\u00a0" in sig_p.text
+
+    resume_p = next(p for p in rebuilt.paragraphs if p.text == "个人基本信息顶格段落。")
+    assert resume_p.alignment == WD_ALIGN_PARAGRAPH.LEFT
+    resume_ind = resume_p._p.find(qn("w:pPr") + "/" + qn("w:ind"))
+    assert resume_ind is not None and resume_ind.get(qn("w:firstLineChars")) == "0"
 
     assert rebuilt.tables[0].style.name != "TableNoBorder"
     assert rebuilt.tables[1].style.name == "TableNoBorder"
