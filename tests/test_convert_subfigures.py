@@ -468,8 +468,15 @@ def test_trailing_short_grid_stays_subfiggrid_and_wider_later_row_falls_back_to_
     assert "subfigGrid: true" in markdown
     assert "::: {#fig:subfig-1" in markdown
     assert not (out / "media" / "subfigure-subfig-1.svg").exists()
-    # All three panels in the 2+1 grid carry the first-row column width (50%).
+    # All three panels in the 2+1 grid carry the first-row column width (50%),
+    # with same-row panels on consecutive lines and a blank line between rows.
     assert markdown.count('width="50%"') == 3
+    grid_block = markdown.split("::: {#fig:subfig-1", 1)[1].split("\n:::", 1)[0]
+    row1_block, row2_block, caption_block = grid_block.split("\n", 1)[1].split("\n\n")
+    row1_lines = row1_block.splitlines()
+    assert len(row1_lines) == 2
+    assert row1_lines[0].startswith("![桥梁a](") and row1_lines[1].startswith("![桥梁b](")
+    assert row2_block.startswith("![桥梁c](") and caption_block == "图 1 尾行不足两列"
 
     # The 1+2 grid falls back to editable SVG with rows [1, 2].
     assert "::: {#fig:subfig-2" not in markdown

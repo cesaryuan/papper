@@ -1815,8 +1815,11 @@ LaTeX uses its own table formatting.
 
 ### Table Cell Text Styles
 
-Use `custom-text-style` for table cell paragraphs in DOCX and HTML,
-independently of the table appearance selected by `custom-style`.
+Use `custom-text-style` (short name `text-style`) for a named paragraph style
+on table cell paragraphs, or set cell typography attributes directly on the
+table (`font`, `font-west`, `font-zh`, `size`, `color`, `bold`, `line`,
+`before`, `after`, and their canonical names such as `fontSize` and
+`lineSpacing`) in DOCX and HTML.
 
 For example:
 
@@ -1825,14 +1828,22 @@ For example:
 | ---- | ----------- |
 | A | A paragraph using Body Text. |
 
-: Styled cells. {#tbl:styled-cells custom-style="TableNoBorder" custom-text-style="Body Text"}
+: Styled cells. {#tbl:styled-cells custom-style="TableNoBorder" text-style="Body Text"}
+
+| Period | Institution |
+| ------ | ----------- |
+| 2020–2025 | Example University |
+
+: {custom-style="TableNoBorder" size="12pt" line="1.25" before="0pt" after="0pt"}
 ```
 
-The alias `custom_text_style` is also accepted. The selected style applies to
-cell paragraphs, including paragraphs in lists; captions retain their own
-style. Independently styled nested tables retain their own cell styles. Without
-this attribute, cells use the normal table text style. DOCX and HTML support
-this setting.
+The alias `custom_text_style` is also accepted. Named cell styles and inline
+table text attributes apply to cell paragraphs, including paragraphs in lists;
+table captions and independently styled nested tables keep their own styles.
+Inline table text attributes can combine with `text-style` and can be
+overridden in individual cells with a local paragraph format block. Without
+these attributes, cells use the normal table text style. DOCX and HTML support
+these settings.
 
 ### Aligning Text Inside Tables
 
@@ -1984,6 +1995,8 @@ appear only once per element, including its aliases.
 | Table | `align`, `cols`, `row-h` | `alignment`, `column_widths`, `row_height` |
 | Table | `padding`, `pad-top`, `pad-bottom`, `pad-left`, `pad-right` | `cell_margin`, `cell_margin_top`, `cell_margin_bottom`, `cell_margin_left`, `cell_margin_right` |
 | Table | `rev-rows`, `rev-cols`, `text-style` | `revision_rows`, `revision_columns`, `custom-text-style` |
+| Table | `font`, `font-west`, `font-zh`, `size`, `color` | `fontFamily`, `fontFamily.western`, `fontFamily.chinese`, `fontSize`, `fontColor` |
+| Table | `line`, `before`, `after` | `lineSpacing`, `paragraphSpacing.before`, `paragraphSpacing.after` |
 | Image | `w`, `h`, `after` | `width`, `height`, `paragraphSpacing.after` |
 | Image | `orig-w`, `orig-h` | `original-width`, `original-height` |
 | Image | `visio-w`, `visio-h` | `visio-original-width`, `visio-original-height` |

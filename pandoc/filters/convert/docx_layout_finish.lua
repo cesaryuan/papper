@@ -113,6 +113,52 @@ local function compact_equation_terms(document)
   })
 end
 
+--- Put each panel image in a subfigGrid row on its own line while keeping blank
+--- lines between different rows, even under Pandoc's --wrap=none writer.
+--- For example:
+---   ::: {#fig:pair}
+---   ![Left](a.png){#fig:pair-a width="50%"}
+---   ![Right](b.png){#fig:pair-b width="50%"}
+---
+---   ![Bottom](c.png){#fig:pair-c width="50%"}
+---
+---   Overall caption
+---   :::
+local function format_subfigure_rows(document)
+  return document:walk({
+    Div = function(div)
+      if not div.identifier:match('^fig:.+') or #div.content < 2 then return nil end
+      local caption = div.content[#div.content]
+      if caption.t ~= 'Para' and caption.t ~= 'Plain' then return nil end
+      local changed = false
+      for i = 1, #div.content - 1 do
+        local block = div.content[i]
+        if block.t == 'Para' or block.t == 'Plain' then
+          local images, ok = {}, true
+          for _, inline in ipairs(block.content) do
+            if inline.t == 'Image' then
+              images[#images + 1] = inline
+            elseif inline.t ~= 'Space' and inline.t ~= 'SoftBreak' then
+              ok = false
+              break
+            end
+          end
+          if ok and #images >= 2 then
+            local out = pandoc.Inlines {}
+            for idx, image in ipairs(images) do
+              if idx > 1 then out:insert(pandoc.RawInline('markdown', '\n')) end
+              out:insert(image)
+            end
+            block.content = out
+            changed = true
+          end
+        end
+      end
+      return changed and div or nil
+    end,
+  })
+end
+
 --- Serialize story content without adding local paragraph-alignment blocks.
 local function story_content(stories, id)
   if not id then return '' end
@@ -157,7 +203,9 @@ function Pandoc(document)
   document = borders.restore(document)
   document = names.publish(document)
   local metadata = document.meta['papper-convert-layout']
-  if not metadata then return compact_equation_terms(escape_ascii_quotes(document)) end
+  if not metadata then
+    return format_subfigure_rows(compact_equation_terms(escape_ascii_quotes(document)))
+  end
   document.meta['papper-convert-layout'] = nil
   local manifest = pandoc.json.decode(pandoc.utils.stringify(metadata), false)
   local stories, body, active = {}, pandoc.Blocks {}, nil
@@ -204,7 +252,7 @@ function Pandoc(document)
         section_fragment(manifest.sections[record.section], record.section, manifest, stories))
     end
   end})
-  document = compact_equation_terms(escape_ascii_quotes(document))
+  document = format_subfigure_rows(compact_equation_terms(escape_ascii_quotes(document)))
   if has_empty then
     -- Pandoc omits empty metadata strings entirely. A missing footer content
     -- inherits the bundled page number, so write the header with placeholders

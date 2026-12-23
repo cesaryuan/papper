@@ -100,7 +100,9 @@ local function strip_left_indent(p)
   if changed then ind.dirty = true end
 end
 
---- Convert runs of two or more ASCII spaces into non-breaking spaces so signature gaps survive Markdown.
+--- Convert runs of two or more ASCII spaces into full-width CJK spaces (U+3000, two
+--- ASCII spaces per U+3000, keeping a single trailing ASCII space for odd counts) so
+--- signature gaps survive Markdown without introducing NBSP markers in Word.
 local function preserve_multi_spaces(p)
   local texts, combined = {}, {}
   for _, run in ipairs(p.children) do
@@ -120,12 +122,15 @@ local function preserve_multi_spaces(p)
   end
   local full = table.concat(combined)
   if not full:find('  ', 1, true) then return end
-  local nbsp_mask = {}
+  local replace_at, skip = {}, {}
   local pos = 1
   while true do
     local first, last = full:find('  +', pos)
     if not first then break end
-    for i = first, last do nbsp_mask[i] = true end
+    local count = last - first + 1
+    replace_at[first] = string.rep('\227\128\128', math.floor(count / 2))
+      .. (count % 2 == 1 and ' ' or '')
+    for i = first + 1, last do skip[i] = true end
     pos = last + 1
   end
   local offset = 0
@@ -133,10 +138,13 @@ local function preserve_multi_spaces(p)
     local raw = entry.text
     local changed, out = false, {}
     for i = 1, #raw do
-      if nbsp_mask[offset + i] then
-        out[i], changed = '\194\160', true
+      local idx = offset + i
+      if replace_at[idx] then
+        out[#out + 1], changed = replace_at[idx], true
+      elseif skip[idx] then
+        changed = true
       else
-        out[i] = raw:sub(i, i)
+        out[#out + 1] = raw:sub(i, i)
       end
     end
     offset = offset + #raw
@@ -343,6 +351,47 @@ local function last_numbered_chapter_section(body, sections, styles, property, h
   return last_numbered
 end
 
+--- Compute a uniform cell text style diff against Table Text for borderless back-matter grids.
+local function uniform_table_cell_style(tbl, styles, property, pitch, table_base)
+  local common_key, common_attrs
+  for _, row in ipairs(tbl.children) do
+    if xml.is(row, 'tr') then
+      for _, cell in ipairs(row.children) do
+        if xml.is(cell, 'tc') then
+          for _, p in ipairs(cell.children) do
+            if xml.is(p, 'p') and xml.text(p):find('%S') then
+              local attrs, _, before, after = back_matter_paragraph(p, styles, property, pitch)
+              -- Keep alignment/indentation out of table text-style; table colspecs own column alignment.
+              local cell_attrs = {
+                fontSize = attrs.fontSize,
+                lineSpacing = attrs.lineSpacing,
+                ['fontFamily.chinese'] = attrs['fontFamily.chinese'],
+                ['fontFamily.western'] = attrs['fontFamily.western'],
+                ['paragraphSpacing.before'] = pt(before),
+                ['paragraphSpacing.after'] = pt(after),
+              }
+              local diffed = reuse.diff(cell_attrs, table_base)
+              local keys = {}
+              for k in pairs(diffed) do keys[#keys + 1] = k end
+              table.sort(keys)
+              local parts = {}
+              for _, k in ipairs(keys) do parts[#parts + 1] = k .. '=' .. tostring(diffed[k]) end
+              local sig = table.concat(parts, '\0')
+              if common_key == nil then
+                common_key, common_attrs = sig, diffed
+              elseif common_key ~= sig then
+                return nil
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  if common_attrs and next(common_attrs) then return common_attrs end
+  return nil
+end
+
 --- Recover back-matter layout/form/list sheets (e.g. originality declarations, resumes,
 --- and publication lists) after the last numbered chapter, diffing every paragraph
 --- against the effective Body Text baseline so ordinary prose stays unwrapped.
@@ -350,6 +399,7 @@ local function mark_back_matter_sheets(body, sections, styles, property, heading
   local last_numbered = last_numbered_chapter_section(body, sections, styles, property, heading_level)
   local start_index = math.max(first_index, last_numbered + 1)
   local body_base = baselines and baselines['Body Text'] or nil
+  local table_base = baselines and baselines['Table Text'] or nil
   for index = start_index, #sections do
     local section = sections[index]
     local sec_start = index == 1 and 1 or sections[index - 1].ending + 1
@@ -366,7 +416,7 @@ local function mark_back_matter_sheets(body, sections, styles, property, heading
     pitch = pitch and pitch / 20 or nil
     local seen_h1, items, blank, gap = false, {}, 0, 0
     local styled_layout, hanging_count, flush_count = false, 0, 0
-    local tbl_count, borderless_tbl_count = 0, 0
+    local tbl_count, borderless_tbl_count, section_tables = 0, 0, {}
     for i = sec_start, section.ending do
       local node = body.children[i]
       if xml.is(node, 'tbl') then
@@ -374,6 +424,7 @@ local function mark_back_matter_sheets(body, sections, styles, property, heading
         tbl_count = tbl_count + 1
         if table_is_borderless(node, styles) then
           borderless_tbl_count = borderless_tbl_count + 1
+          section_tables[#section_tables + 1] = node
         else
           goto next_section
         end
@@ -437,6 +488,11 @@ local function mark_back_matter_sheets(body, sections, styles, property, heading
       local diffed = reuse.diff(item.attrs, body_base)
       if next(diffed) then
         insert_marker(item.p, marker({cover=diffed}))
+      end
+    end
+    if is_resume then
+      for _, tbl in ipairs(section_tables) do
+        tbl.backMatterCellStyle = uniform_table_cell_style(tbl, styles, property, pitch, table_base)
       end
     end
     ::next_section::

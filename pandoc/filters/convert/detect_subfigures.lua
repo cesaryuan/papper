@@ -486,7 +486,7 @@ local function make_group(rows, caption, original_id, english)
         image.attributes['papper-convert-row-columns'] = row.occupied_columns .. '/' .. row.total_columns
       end
       image.attributes.height = nil
-      if #inlines > 0 then inlines[#inlines + 1] = pandoc.Space() end
+      if #inlines > 0 then inlines[#inlines + 1] = pandoc.SoftBreak() end
       inlines[#inlines + 1] = image
     end
     blocks[#blocks + 1] = pandoc.Para(inlines)

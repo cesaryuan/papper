@@ -219,7 +219,13 @@ function tables.mark(tbl, styles, paragraph_property, paragraph)
     columns=saved_columns(xml.child(tbl, 'tblGrid')),
     alignment=cell_alignment(tbl, styles, paragraph_property),
     borderless=borderless or nil,
+    ['custom-text-style']=tbl.customTextStyle or nil,
   }
+  if tbl.backMatterCellStyle and not tbl.customTextStyle then
+    for attr_key, attr_val in pairs(tbl.backMatterCellStyle) do
+      record[attr_key] = attr_val
+    end
+  end
   if borderless then
     local margins = xml.child(props, 'tblCellMar')
     for _, side in ipairs({'left', 'right', 'top', 'bottom'}) do
@@ -272,12 +278,15 @@ function tables.publish(tbl, names)
     info['custom-style'] = 'TableNoBorder'
   end
   for _, name in ipairs({
-    'width', 'column_widths', 'autofit', 'custom-style',
+    'width', 'column_widths', 'autofit', 'custom-style', 'custom-text-style',
+    'fontFamily', 'fontFamily.chinese', 'fontFamily.western',
+    'fontSize', 'fontColor', 'bold', 'lineSpacing',
+    'paragraphSpacing.before', 'paragraphSpacing.after',
     'cell_margin_left', 'cell_margin_right', 'cell_margin_top', 'cell_margin_bottom',
   }) do
     if info[name] and (captioned or name ~= 'custom-style' or info.borderless) then
       if captioned then
-        if name ~= 'custom-style' and not name:match('^cell_margin_') then
+        if name == 'width' or name == 'column_widths' or name == 'autofit' then
           tbl.attributes[name] = info[name]
         end
       else

@@ -255,3 +255,62 @@ def test_invalid_local_format_preserves_previous_output(
     assert result.returncode != 0
     assert error.lower() in (result.stdout + result.stderr).lower()
     assert output.read_bytes() == b"previous output"
+
+
+@pytest.mark.parametrize("target", ["html", "docx"])
+def test_table_inline_text_attributes_apply_to_cells_only(
+    tmp_path: Path, rust_executable: Path, target: str,
+) -> None:
+    """Apply inline table typography to cell paragraphs while keeping captions and cell overrides isolated."""
+    source = tmp_path / "table_inline.md"
+    source.write_text('''+-------------------+---------------------------------+
+| Period            | Details                         |
++:==================+:================================+
+| 2020 - 2025       | **Bold** and regular text       |
++-------------------+---------------------------------+
+| Note              | ::: {size="9pt"}                |
+|                   | Smaller override cell           |
+|                   | :::                             |
++-------------------+---------------------------------+
+
+: Summary table {#tbl:summary custom-style="TableNoBorder" size="12pt" line="1.25" color="#005588" bold="false" before="0pt" after="0pt"}
+''', encoding="utf-8")
+    output = tmp_path / f"table_inline.{target}"
+    result = build(rust_executable, source, output)
+    assert result.returncode == 0, result.stdout + result.stderr
+    if target == "html":
+        text = output.read_text(encoding="utf-8")
+        document = html.fromstring(text)
+        table = document.xpath("//table")[0]
+        table_style = table.get("style", "")
+        assert "--pmt-table-text-before: 0pt" in table_style
+        assert "--pmt-table-text-after: 0pt" in table_style
+        assert "data-fontSize" not in text and "data-papper-paragraph-format" not in text
+        regular = next(node for node in table.xpath(".//td//p") if "regular text" in " ".join(node.text_content().split()))
+        override = next(node for node in table.xpath(".//td//p") if "Smaller override cell" in " ".join(node.text_content().split()))
+        caption = table.xpath("./caption")[0]
+        assert "font-size: 12pt;" in regular.get("style", "")
+        assert "line-height: 1.25;" in regular.get("style", "")
+        assert "color: #005588;" in regular.get("style", "")
+        assert "margin-top: 0pt;" in regular.get("style", "")
+        assert "margin-bottom: 0pt;" in regular.get("style", "")
+        assert regular.xpath(".//strong")[0].text_content() == "Bold"
+        assert "font-size: 9pt;" in override.get("style", "")
+        assert "color: #005588;" in override.get("style", "")
+        assert "font-size: 12pt" not in (caption.get("style") or "")
+        return
+    document = Document(output)
+    table = document.tables[0]
+    regular_p = table.cell(1, 1).paragraphs[0]
+    override_p = table.cell(2, 1).paragraphs[0]
+    assert regular_p.paragraph_format.space_before.pt == 0
+    assert regular_p.paragraph_format.space_after.pt == 0
+    assert regular_p.paragraph_format.line_spacing == pytest.approx(1.25, abs=0.01)
+    assert next(run for run in regular_p.runs if "regular" in run.text).font.size.pt == 12
+    assert next(run for run in regular_p.runs if "regular" in run.text).font.color.rgb == (0x00, 0x55, 0x88)
+    assert next(run for run in regular_p.runs if run.text == "Bold").bold is True
+    assert next(run for run in override_p.runs if "Smaller" in run.text).font.size.pt == 9
+    assert next(run for run in override_p.runs if "Smaller" in run.text).font.color.rgb == (0x00, 0x55, 0x88)
+    caption_p = next(p for p in document.paragraphs if "Summary table" in p.text)
+    assert all(run.font.size is None or run.font.size.pt != 12 for run in caption_p.runs)
+    assert "PMT_PARAGRAPH_FORMAT:" not in document.element.xml

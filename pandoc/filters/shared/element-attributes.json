@@ -18,6 +18,15 @@
       "column_widths": {"description": "按列指定宽度，用逗号分隔，每列一个正长度。默认固定列宽，同时设置 width 和自动调整时作为初始列宽", "valueType": "string", "suggestions": ["3cm,6cm"], "aliases": ["cols", "column-widths"], "targets": ["docx"], "docxMetadata": true},
       "custom-style": {"description": "应用 reference.docx 中的 Word 表格样式；样式名须与参考文档一致，HTML 应用其中支持的表格外观", "valueType": "string", "targets": ["docx", "html"]},
       "custom-text-style": {"description": "应用到所有表格单元格段落的 Word 文本样式", "valueType": "string", "aliases": ["text-style", "custom_text_style"], "targets": ["docx", "html"], "docxMetadata": true},
+      "fontFamily": {"description": "同时设置表格单元格的西文和中文字体；同一表格中不可与字体槽位属性混用", "valueType": "string", "suggestions": ["Times New Roman"], "aliases": ["font"], "targets": ["docx", "html"]},
+      "fontFamily.western": {"description": "表格单元格西文字体", "valueType": "string", "suggestions": ["Times New Roman"], "aliases": ["font-west"], "targets": ["docx", "html"]},
+      "fontFamily.chinese": {"description": "表格单元格中文字体", "valueType": "string", "suggestions": ["SimSun", "宋体"], "aliases": ["font-zh"], "targets": ["docx", "html"]},
+      "fontSize": {"description": "表格单元格正数字号，支持 pt 或 Word 中文字号", "valueType": "string", "suggestions": ["10.5pt", "12pt", "小五"], "aliases": ["size"], "targets": ["docx", "html"]},
+      "fontColor": {"description": "表格单元格文字颜色，支持十六进制或 rgb 写法", "valueType": "string", "suggestions": ["#005588", "rgb(0, 0, 0)"], "aliases": ["color"], "targets": ["docx", "html"]},
+      "bold": {"description": "表格单元格文字默认加粗状态；保留显式段内加粗和字符样式", "valueType": "boolean", "values": ["true", "false"], "targets": ["docx", "html"]},
+      "lineSpacing": {"description": "表格单元格正数行距倍数（含 lines/行）、命名行距或固定长度行距（pt、cm、mm、in）", "valueType": "string", "suggestions": ["1.25", "1.5", "single", "18pt"], "aliases": ["line"], "targets": ["docx", "html"]},
+      "paragraphSpacing.before": {"description": "表格单元格段落的段前间距，支持 pt、cm、mm、in 或行数（lines、行）", "valueType": "length", "suggestions": ["0pt", "3pt"], "aliases": ["before"], "targets": ["docx", "html"]},
+      "paragraphSpacing.after": {"description": "表格单元格段落的段后间距，支持 pt、cm、mm、in 或行数（lines、行）", "valueType": "length", "suggestions": ["0pt", "3pt"], "aliases": ["after"], "targets": ["docx", "html"]},
       "caption-en": {"description": "英文题注；显示在主题注之后并共享编号，主题注不限语言", "valueType": "string", "targets": ["docx", "html"]},
       "twocol": {"description": "双栏 LaTeX 文档中让表格跨两栏", "valueType": "boolean", "values": ["true", "false"], "targets": ["latex"]}
     }

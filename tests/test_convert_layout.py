@@ -1417,8 +1417,9 @@ def test_convert_preserves_chinese_quotes_borderless_tables_and_declaration_shee
     intro.alignment = WD_ALIGN_PARAGRAPH.LEFT
     intro._p.get_or_add_pPr().get_or_add_ind().set(qn("w:firstLineChars"), "0")
     resume_tbl = doc.add_table(rows=1, cols=2)
-    resume_tbl.cell(0, 0).text = "2019.09 - 2026.03"
-    resume_tbl.cell(0, 1).text = "哈尔滨工业大学"
+    for cell, text in zip(resume_tbl.rows[0].cells, ("2019.09 - 2026.03", "哈尔滨工业大学"), strict=True):
+        run = cell.paragraphs[0].add_run(text)
+        run.font.size = Pt(12)
 
     source = tmp_path / "thesis_snippet.docx"
     doc.save(source)
@@ -1430,6 +1431,8 @@ def test_convert_preserves_chinese_quotes_borderless_tables_and_declaration_shee
     # Main prose paragraphs duplicating Body Text must not be wrapped in custom-style.
     intro_section = md.split("# 攻读博士期间发表的论文", 1)[0]
     assert "custom-style=" not in intro_section
+    resume_section = md.split("# 个人简历", 1)[1]
+    assert 'size="12pt"' in resume_section and "text-style=" not in resume_section
 
     rebuilt_path = out / "rebuilt.docx"
     run_papper(rust_executable, out, "build", "docx", "thesis_snippet.md", "--no-mathtype", "-o", str(rebuilt_path))
@@ -1451,7 +1454,7 @@ def test_convert_preserves_chinese_quotes_borderless_tables_and_declaration_shee
 
     sig_p = next(p for p in rebuilt.paragraphs if p.text.startswith("作者签名："))
     assert sig_p.alignment == WD_ALIGN_PARAGRAPH.RIGHT
-    assert "\u00a0\u00a0" in sig_p.text
+    assert "\u3000\u3000" in sig_p.text and "\u00a0" not in sig_p.text
 
     resume_p = next(p for p in rebuilt.paragraphs if p.text == "个人基本信息顶格段落。")
     assert resume_p.alignment == WD_ALIGN_PARAGRAPH.LEFT
@@ -1460,3 +1463,5 @@ def test_convert_preserves_chinese_quotes_borderless_tables_and_declaration_shee
 
     assert rebuilt.tables[0].style.name != "TableNoBorder"
     assert rebuilt.tables[1].style.name == "TableNoBorder"
+    resume_cell_para = rebuilt.tables[1].cell(0, 0).paragraphs[0]
+    assert resume_cell_para.runs[0].font.size == Pt(12)

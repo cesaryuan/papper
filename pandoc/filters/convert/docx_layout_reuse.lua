@@ -295,8 +295,9 @@ local function definition(base, attrs)
 end
 
 --- Estimate the actual YAML overhead before replacing any formatting with references.
-local function worthwhile(group, name, style)
-  local savings = group.count * (group.length - #('custom-style="' .. name .. '"'))
+local function worthwhile(group, name, style, reference_key)
+  local key = reference_key or 'custom-style'
+  local savings = group.count * (group.length - #(key .. '="' .. name .. '"'))
   if savings <= 0 then return false end
   local meta = {papperSettings={docxStyle={[name]=style}}}
   local header = pandoc.write(pandoc.Pandoc({},meta), 'markdown',
@@ -359,6 +360,40 @@ function reuse.collect(meta, body, styles, property, heading_level, covers, inse
       end
     end
     ::continue::
+  end
+  -- Promote repeated borderless back-matter table cell styles only when sharing a named
+  -- style saves space over writing inline table text attributes directly on each table.
+  local table_groups, table_order = {}, {}
+  for _, node in ipairs(body.children) do
+    if xml.is(node, 'tbl') and node.backMatterCellStyle and next(node.backMatterCellStyle) then
+      local key, length = signature('Table Text', node.backMatterCellStyle)
+      local g = table_groups[key]
+      if not g then
+        g = {attrs=node.backMatterCellStyle, length=length, count=0, nodes={}}
+        table_groups[key], table_order[#table_order + 1] = g, g
+      end
+      g.count = g.count + 1
+      g.nodes[g.count] = node
+    end
+  end
+  for _, group in ipairs(table_order) do
+    if group.count >= 2 then
+      local name = 'Imported ' .. (serial + 1)
+      while reserved[name:lower()] or result[name] do
+        serial = serial + 1
+        name = 'Imported ' .. (serial + 1)
+      end
+      local style = definition('Table Text', group.attrs)
+      if worthwhile(group, name, style, 'text-style') then
+        serial = serial + 1
+        result[name] = style
+        generated[name] = true
+        for _, node in ipairs(group.nodes) do
+          node.customTextStyle = name
+          node.backMatterCellStyle = nil
+        end
+      end
+    end
   end
   if next(result) then meta.papperSettings.docxStyle = pandoc.MetaMap(result) end
   return count, generated

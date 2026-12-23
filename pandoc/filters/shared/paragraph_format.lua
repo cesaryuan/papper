@@ -1,18 +1,27 @@
 -- Apply local paragraph formatting without creating named Word styles.
 -- For example, ::: {fontSize="10pt" paragraphSpacing.after="6pt"} formats
--- each ordinary paragraph. Nested Divs inherit fields and override them locally.
+-- each ordinary paragraph, and : Title {size="9pt" line="1.2"} formats every
+-- cell paragraph in that table. Nested Divs inherit fields and override them locally.
 -- Border shorthand such as borders="0.75pt solid #666666" uses the same scopes.
 -- Rust validates the attributes and renders native Word properties or paragraph CSS.
 -- Tables, figures, headings, code, display equations and note contents do not inherit
--- body formatting; an explicit local Div inside a table/note can set its own format.
+-- body formatting; a table's own typography attributes or an explicit local Div inside
+-- a table/note sets its own format.
 
 local directory = pandoc.path.directory(PANDOC_SCRIPT_FILE)
 local attributes = dofile(pandoc.path.join {directory, 'element_attributes.lua'})
 local catalog = attributes.load(pandoc.path.join {directory, 'element-attributes.json'})
 local read_div = attributes.reader(catalog.div)
+local read_table = attributes.reader(catalog.table)
 local roots = {}
 for key in pairs(catalog.div.properties) do
   if key ~= 'custom-style' then roots[key:match('^[^.]+')] = true end
+end
+local table_text_keys = {}
+for key in pairs(catalog.table.properties) do
+  if key ~= 'alignment' and roots[key:match('^[^.]+')] then
+    table_text_keys[key] = true
+  end
 end
 
 -- Escape marker text for a Word text node, including JSON strings containing markup.
@@ -23,15 +32,29 @@ end
 -- Keep only typography attributes; IDs, classes and unrelated attributes retain their meaning.
 local function local_attributes(div)
   read_div(div)
-  local attributes, consumed = {}, {}
+  local collected, consumed = {}, {}
   for key, value in pairs(div.attributes) do
     if roots[key:match('^[^.]+')] then
-      attributes[key] = value
+      collected[key] = value
       consumed[#consumed + 1] = key
     end
   end
   for _, key in ipairs(consumed) do div.attributes[key] = nil end
-  return attributes, #consumed > 0
+  return collected, #consumed > 0
+end
+
+-- Extract inline cell typography attributes from a Table without altering table layout attributes.
+local function local_table_attributes(tbl)
+  read_table(tbl)
+  local collected, consumed = {}, {}
+  for key, value in pairs(tbl.attributes) do
+    if table_text_keys[key] then
+      collected[key] = value
+      consumed[#consumed + 1] = key
+    end
+  end
+  for _, key in ipairs(consumed) do tbl.attributes[key] = nil end
+  return collected, #consumed > 0
 end
 
 -- Exclude display math and standalone images from ordinary paragraph formatting.
@@ -97,6 +120,24 @@ local function process_blocks(blocks, scopes, base)
         end
       end
     elseif block.t == 'Table' then
+      local table_attrs, present = local_table_attributes(block)
+      local table_scopes = present and {table_attrs} or {}
+      local cell_base = block.attributes['custom-text-style']
+        or block.attributes['custom_text_style'] or 'Table Text'
+      if present and FORMAT:match('html')
+        and (table_attrs['paragraphSpacing.before'] or table_attrs['paragraphSpacing.after']) then
+        -- Styled p elements supply spacing; omit default Table Text padding on overridden sides.
+        local existing = (block.attributes.style or ''):gsub(';?%s*$', '')
+        local overrides = {}
+        if table_attrs['paragraphSpacing.before'] then
+          overrides[#overrides + 1] = '--pmt-table-text-before: 0pt'
+        end
+        if table_attrs['paragraphSpacing.after'] then
+          overrides[#overrides + 1] = '--pmt-table-text-after: 0pt'
+        end
+        block.attributes.style = (existing ~= '' and existing .. '; ' or '')
+          .. table.concat(overrides, '; ') .. ';'
+      end
       local sections = {block.head, block.foot}
       for _, body in ipairs(block.bodies) do sections[#sections + 1] = body end
       for _, section in ipairs(sections) do
@@ -104,7 +145,9 @@ local function process_blocks(blocks, scopes, base)
         for _, row in ipairs(section.head or {}) do rows[#rows + 1] = row end
         for _, row in ipairs(section.rows or section.body or {}) do rows[#rows + 1] = row end
         for _, row in ipairs(rows) do
-          for _, cell in ipairs(row.cells) do cell.contents = process_blocks(cell.contents, {}, 'Table Text') end
+          for _, cell in ipairs(row.cells) do
+            cell.contents = process_blocks(cell.contents, table_scopes, cell_base)
+          end
         end
       end
     end
