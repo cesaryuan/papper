@@ -2018,7 +2018,6 @@ dependencies = [
 [[package]]
 name = "latex2wmf"
 version = "0.1.0"
-source = "git+https://github.com/cesaryuan/latex2wmf?rev=e9023c992881d322e9581266ca1ccac3da19df71#e9023c992881d322e9581266ca1ccac3da19df71"
 dependencies = [
  "lyon_path",
  "mitex",

@@ -20,6 +20,11 @@ const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relations
 const V: &str = "urn:schemas-microsoft-com:vml";
 const O: &str = "urn:schemas-microsoft-com:office:office";
 const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
+// Word adds ~0.25em CJK-Latin auto-spacing around plain text but skips inline
+// OLE objects. Match Word's auto-spacing on CJK-adjacent sides while keeping a
+// tight glyph-like sidebearing next to English, spaces, and punctuation.
+const INLINE_CJK_SIDE_PADDING_EM: f64 = 0.25;
+const INLINE_DEFAULT_SIDE_PADDING_EM: f64 = 0.0625;
 
 /// Report partial conversion explicitly while retaining every unsuccessful OMML equation.
 #[derive(Debug, Default)]
@@ -133,7 +138,8 @@ pub(super) fn convert_package(
         let index = offset + 1;
         replacements.insert(binding.marker.clone(), None);
         match generator.generate(binding, index) {
-            Ok(equation) => {
+            Ok(mut equation) => {
+                adjust_inline_side_padding(&document, binding, &mut equation)?;
                 let image_name = format!("word/media/mathtype_formula_{index}.wmf");
                 let ole_name = format!("word/embeddings/mathtype_formula_{index}.bin");
                 ensure!(
@@ -618,4 +624,284 @@ fn object_run(
         "",
     ));
     Ok(run)
+}
+
+/// Apply independent left/right WMF margins based on whether each adjacent
+/// visible neighbor in the paragraph is a CJK character requiring auto-spacing.
+fn adjust_inline_side_padding(
+    document: &Element,
+    binding: &Binding,
+    equation: &mut Equation,
+) -> Result<()> {
+    if binding.style != "inline"
+        || equation.metadata["renderer"]["wmf_geometry"].as_str() != Some("flattened-svg-paths")
+    {
+        return Ok(());
+    }
+    let (left_cjk, right_cjk) = inline_cjk_neighbors(document, &binding.math);
+    let font_pt = binding
+        .size
+        .or_else(|| equation.metadata["renderer"]["font_size_pt"].as_f64())
+        .filter(|size| size.is_finite() && *size > 0.0)
+        .unwrap_or(12.0);
+    let left_pt = font_pt
+        * if left_cjk {
+            INLINE_CJK_SIDE_PADDING_EM
+        } else {
+            INLINE_DEFAULT_SIDE_PADDING_EM
+        };
+    let right_pt = font_pt
+        * if right_cjk {
+            INLINE_CJK_SIDE_PADDING_EM
+        } else {
+            INLINE_DEFAULT_SIDE_PADDING_EM
+        };
+    equation.wmf =
+        papper_platform::native::adjust_wmf_horizontal_padding(&equation.wmf, left_pt, right_pt)?;
+    Ok(())
+}
+
+/// Inspect the nearest enclosing paragraph to determine whether each side of
+/// `math_path` directly touches a CJK ideograph or syllabary character.
+fn inline_cjk_neighbors(document: &Element, math_path: &[usize]) -> (bool, bool) {
+    let mut node = document;
+    let mut paragraph = None;
+    for (depth, &index) in math_path.iter().enumerate() {
+        if node.name == "w:p" {
+            paragraph = Some((node, &math_path[depth..]));
+        }
+        let Some(Node::Element(child)) = node.children.get(index) else {
+            return (false, false);
+        };
+        node = child;
+    }
+    let Some((paragraph, relative_target)) = paragraph else {
+        return (false, false);
+    };
+    let mut seen_target = false;
+    let mut prev_cjk = false;
+    let mut next_cjk = None;
+    let mut current_path = Vec::new();
+    scan_paragraph_neighbors(
+        paragraph,
+        relative_target,
+        &mut current_path,
+        &mut seen_target,
+        &mut prev_cjk,
+        &mut next_cjk,
+    );
+    (prev_cjk, next_cjk.unwrap_or(false))
+}
+
+/// Walk visible inline content in document order around `target` inside one paragraph.
+fn scan_paragraph_neighbors(
+    element: &Element,
+    target: &[usize],
+    current_path: &mut Vec<usize>,
+    seen_target: &mut bool,
+    prev_cjk: &mut bool,
+    next_cjk: &mut Option<bool>,
+) {
+    for (index, node) in element.children.iter().enumerate() {
+        if *seen_target && next_cjk.is_some() {
+            return;
+        }
+        let Node::Element(child) = node else {
+            continue;
+        };
+        current_path.push(index);
+        if current_path.as_slice() == target {
+            *seen_target = true;
+        } else {
+            match child.name.as_str() {
+                "w:pPr"
+                | "w:rPr"
+                | "w:bookmarkStart"
+                | "w:bookmarkEnd"
+                | "w:proofErr"
+                | "w:permStart"
+                | "w:permEnd"
+                | "w:commentRangeStart"
+                | "w:commentRangeEnd"
+                | "w:fldChar"
+                | "w:instrText"
+                | "w:del"
+                | "w:moveFrom" => {}
+                "m:oMath" | "m:oMathPara" => {
+                    record_neighbor(seen_target, prev_cjk, next_cjk, false);
+                }
+                "w:r" => {
+                    if !is_hidden_run(child) {
+                        for item in child.elements() {
+                            if *seen_target && next_cjk.is_some() {
+                                break;
+                            }
+                            match item.name.as_str() {
+                                "w:t" => {
+                                    let text = item.direct_text();
+                                    if !text.is_empty() {
+                                        let is_cjk = if !*seen_target {
+                                            text.chars()
+                                                .next_back()
+                                                .is_some_and(is_cjk_spacing_char)
+                                        } else {
+                                            text.chars().next().is_some_and(is_cjk_spacing_char)
+                                        };
+                                        record_neighbor(seen_target, prev_cjk, next_cjk, is_cjk);
+                                    }
+                                }
+                                "w:tab"
+                                | "w:br"
+                                | "w:cr"
+                                | "w:noBreakHyphen"
+                                | "w:object"
+                                | "w:drawing"
+                                | "w:pict"
+                                | "w:sym"
+                                | "w:footnoteReference"
+                                | "w:endnoteReference" => {
+                                    record_neighbor(seen_target, prev_cjk, next_cjk, false);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    scan_paragraph_neighbors(
+                        child,
+                        target,
+                        current_path,
+                        seen_target,
+                        prev_cjk,
+                        next_cjk,
+                    );
+                }
+            }
+        }
+        current_path.pop();
+    }
+}
+
+/// Update either the latest pre-target neighbor or the first post-target neighbor.
+fn record_neighbor(
+    seen_target: &bool,
+    prev_cjk: &mut bool,
+    next_cjk: &mut Option<bool>,
+    is_cjk: bool,
+) {
+    if !*seen_target {
+        *prev_cjk = is_cjk;
+    } else if next_cjk.is_none() {
+        *next_cjk = Some(is_cjk);
+    }
+}
+
+/// Identify vanished or MTLATEX marker runs that contribute no visible width.
+fn is_hidden_run(run: &Element) -> bool {
+    if run.text().starts_with(MARKER) {
+        return true;
+    }
+    run.child("w:rPr")
+        .and_then(|rpr| rpr.child("w:vanish"))
+        .is_some_and(|vanish| !matches!(vanish.attr("w:val"), Some("0" | "false")))
+}
+
+/// Return whether Word applies East Asian auto-spacing between `ch` and Latin/math content.
+fn is_cjk_spacing_char(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x3005 | 0x3007 // CJK iteration mark and ideographic zero (々, 〇)
+        | 0x3040..=0x309F // Hiragana
+        | 0x30A0..=0x30FF // Katakana
+        | 0x3100..=0x312F // Bopomofo
+        | 0x3130..=0x318F // Hangul Compatibility Jamo
+        | 0x31A0..=0x31BF // Bopomofo Extended
+        | 0x31F0..=0x31FF // Katakana Phonetic Extensions
+        | 0x3400..=0x4DBF // CJK Unified Ideographs Extension A
+        | 0x4E00..=0x9FFF // CJK Unified Ideographs
+        | 0xAC00..=0xD7AF // Hangul Syllables
+        | 0x1100..=0x11FF // Hangul Jamo
+        | 0xF900..=0xFAFF // CJK Compatibility Ideographs
+        | 0x20000..=0x323AF // CJK Unified Ideographs Extensions B-I & Supplement
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verify asymmetric CJK vs punctuation/space/English neighbor classification in one paragraph.
+    #[test]
+    fn inline_cjk_neighbors_distinguishes_cjk_punct_space_and_english() -> Result<()> {
+        let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body><w:p>
+            <w:r><w:t>尺寸为</w:t></w:r>
+            <w:r><w:rPr><w:vanish/></w:rPr><w:t>MTLATEX:inline:a</w:t></w:r>
+            <m:oMath/>
+            <w:r><w:t>，变量为</w:t></w:r>
+            <w:r><w:rPr><w:vanish/></w:rPr><w:t>MTLATEX:inline:b</w:t></w:r>
+            <m:oMath/>
+            <w:r><w:t>大于0，取（</w:t></w:r>
+            <w:r><w:rPr><w:vanish/></w:rPr><w:t>MTLATEX:inline:c</w:t></w:r>
+            <m:oMath/>
+            <w:r><w:t>），以及 </w:t></w:r>
+            <w:r><w:rPr><w:vanish/></w:rPr><w:t>MTLATEX:inline:d</w:t></w:r>
+            <m:oMath/>
+            <w:r><w:t> 和 where </w:t></w:r>
+            <w:r><w:rPr><w:vanish/></w:rPr><w:t>MTLATEX:inline:e</w:t></w:r>
+            <m:oMath/>
+            <w:r><w:t> is.</w:t></w:r>
+        </w:p></w:body></w:document>"#;
+        let doc = super::super::xml::parse(xml.as_bytes())?;
+        let found = bindings(&doc)?;
+        let neighbors: Vec<(bool, bool)> = found
+            .iter()
+            .map(|b| inline_cjk_neighbors(&doc, &b.math))
+            .collect();
+        assert_eq!(
+            neighbors,
+            vec![
+                (true, false),  // 为 $a$ ，
+                (true, true),   // 为 $b$ 大
+                (false, false), // （ $c$ ）
+                (false, false), // 显式空格 $d$ 显式空格
+                (false, false), // where $e$ is
+            ]
+        );
+        // Verify end-to-end WMF width adjustment reflects asymmetric CJK vs non-CJK neighbors.
+        let preview = papper_platform::native::render_wmf(
+            r"3 \times 5 \times 5",
+            papper_platform::native::WmfRenderOptions {
+                svg_backend: papper_platform::native::SvgBackend::Typst,
+                formula_style: papper_platform::native::FormulaStyle::Inline,
+                font_size_pt: 12.0,
+            },
+            papper_platform::native::MathFontSelection::default(),
+        )?;
+        let base_meta: serde_json::Value = serde_json::from_slice(&preview.metadata_json)?;
+        let make_eq = || Equation {
+            ole: Vec::new(),
+            wmf: preview.wmf.clone(),
+            metadata: base_meta.clone(),
+            cache_hit: false,
+        };
+        let mut cjk_both = make_eq();
+        let mut cjk_left = make_eq();
+        let mut non_cjk = make_eq();
+        adjust_inline_side_padding(&doc, &found[1], &mut cjk_both)?;
+        adjust_inline_side_padding(&doc, &found[0], &mut cjk_left)?;
+        adjust_inline_side_padding(&doc, &found[4], &mut non_cjk)?;
+        let (w_both, _) = wmf_size(&cjk_both.wmf)?;
+        let (w_left, _) = wmf_size(&cjk_left.wmf)?;
+        let (w_none, _) = wmf_size(&non_cjk.wmf)?;
+        assert!(
+            ((w_both - w_left) - 2.25).abs() < 0.06,
+            "one CJK side should add 2.25pt (3.0 - 0.75pt) over non-CJK: both={w_both}, left={w_left}"
+        );
+        assert!(
+            ((w_left - w_none) - 2.25).abs() < 0.06,
+            "left-only CJK should add 2.25pt over non-CJK: left={w_left}, none={w_none}"
+        );
+        Ok(())
+    }
 }
