@@ -770,8 +770,12 @@ function Pandoc(document)
   if initial_token then parsed.blocks:insert(1, pandoc.Para {pandoc.Str(initial_token)}) end
   parsed = recover_markers(parsed, prefix, records)
   if image_count > 0 then parsed = images.restore(parsed, records, entries) end
-  if #covers > 0 or direct_count > 0 then parsed = cover.restore(parsed, records) end
-  if next(generated) then parsed.blocks = reuse.merge(parsed.blocks, generated) end
+  if #covers > 0 or direct_count > 0 then
+    parsed = cover.restore(parsed, records)
+    parsed.blocks = reuse.merge(parsed.blocks, generated)
+  elseif next(generated) then
+    parsed.blocks = reuse.merge(parsed.blocks, generated)
+  end
   if has_toc then parsed.blocks = toc.restore(parsed.blocks, records) end
   if has_manual_toc then parsed = toc.restore_manual(parsed, records) end
   if has_layout then parsed.meta['papper-convert-layout'] = pandoc.MetaString(pandoc.json.encode(manifest)) end

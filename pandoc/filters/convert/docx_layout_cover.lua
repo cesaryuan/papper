@@ -487,7 +487,9 @@ local function mark_back_matter_sheets(body, sections, styles, property, heading
       end
       local diffed = reuse.diff(item.attrs, body_base)
       if next(diffed) then
-        insert_marker(item.p, marker({cover=diffed}))
+        local rec = {cover=diffed}
+        item.p._coverRecord = rec
+        insert_marker(item.p, marker(rec))
       end
     end
     if is_resume then
@@ -551,7 +553,9 @@ function cover.mark(body, sections, styles, property, heading_level, insert_mark
     for _, item in ipairs(items) do
       if item.p then
         item.p.coverLayout = true
-        insert_marker(item.p, marker({cover=item.attrs}))
+        local rec = {cover=item.attrs}
+        item.p._coverRecord = rec
+        insert_marker(item.p, marker(rec))
       else
         -- Cover layouts already supply fixed widths and an attribute-only caption.
         item.grid.coverLayout = true

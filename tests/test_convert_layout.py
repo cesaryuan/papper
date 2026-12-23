@@ -92,8 +92,10 @@ def test_convert_reuses_direct_formatting_without_changing_style_boundaries(
         paragraph.add_run(f"Cell {index}")
     document.add_section(WD_SECTION_START.NEW_PAGE)
     document.add_heading("Chapter", level=1)
-    prose = [document.add_paragraph(f"Paragraph {index}") for index in range(6)]
-    prose[3].insert_paragraph_before("Unformatted break")
+    prose = [document.add_paragraph(f"Paragraph {index}") for index in range(8)]
+    prose[2].insert_paragraph_before("Unformatted break 1")
+    prose[4].insert_paragraph_before("Unformatted break 2")
+    prose[6].insert_paragraph_before("Unformatted break 3")
     for paragraph in cells + prose:
         paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
         paragraph.paragraph_format.line_spacing = Pt(22)
@@ -123,7 +125,8 @@ def test_convert_reuses_direct_formatting_without_changing_style_boundaries(
         body = [p for p in result.paragraphs if p.text.startswith("Paragraph ")]
         assert [p.text for p in body] == [p.text for p in prose]
         assert {p.style.name for p in body} == {"Imported 3"}
-        assert not next(p for p in result.paragraphs if p.text == "Unformatted break").style.name.startswith("Imported ")
+        for i in (1, 2, 3):
+            assert not next(p for p in result.paragraphs if p.text == f"Unformatted break {i}").style.name.startswith("Imported ")
         for style, base in [(restored[0].style, "Table Text"), (body[0].style, "Body Text")]:
             assert style.base_style.name == base
             assert style.font.size == Pt(14) and style.paragraph_format.line_spacing == Pt(22)
@@ -1431,6 +1434,10 @@ def test_convert_preserves_chinese_quotes_borderless_tables_and_declaration_shee
     # Main prose paragraphs duplicating Body Text must not be wrapped in custom-style.
     intro_section = md.split("# 攻读博士期间发表的论文", 1)[0]
     assert "custom-style=" not in intro_section
+    # Consecutive inline-formatted hanging-indent items share a single fenced Div.
+    pub_section = md.split("# 攻读博士期间发表的论文", 1)[1].split("# 学位论文原创性声明", 1)[0]
+    assert pub_section.count('hanging="31.5pt"') == 1
+    assert "Paper title 1" in pub_section and "Paper title 4" in pub_section
     resume_section = md.split("# 个人简历", 1)[1]
     assert 'size="12pt"' in resume_section and "text-style=" not in resume_section
 

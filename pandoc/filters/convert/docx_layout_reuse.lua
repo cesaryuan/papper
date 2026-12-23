@@ -297,7 +297,8 @@ end
 --- Estimate the actual YAML overhead before replacing any formatting with references.
 local function worthwhile(group, name, style, reference_key)
   local key = reference_key or 'custom-style'
-  local savings = group.count * (group.length - #(key .. '="' .. name .. '"'))
+  local uses = group.blocks or group.count
+  local savings = uses * (group.length - #(key .. '="' .. name .. '"'))
   if savings <= 0 then return false end
   local meta = {papperSettings={docxStyle={[name]=style}}}
   local header = pandoc.write(pandoc.Pandoc({},meta), 'markdown',
@@ -305,32 +306,61 @@ local function worthwhile(group, name, style, reference_key)
   return savings > utf8.len(header)
 end
 
+--- Return true when a body paragraph is visible to Pandoc or ends a section.
+local function breaks_run(node)
+  if not xml.is(node, 'p') then return true end
+  if xml.text(node):find('%S') then return true end
+  if xml.child(xml.child(node, 'pPr'), 'sectPr') then return true end
+  local visible = false
+  xml.walk(node, function(child)
+    if xml.is(child, 'drawing') or xml.is(child, 'object') or xml.is(child, 'pict') then
+      visible = true
+    end
+  end)
+  return visible
+end
+
 --- Promote only formats whose repeated uses save space. Unmatched prose follows normal import.
 function reuse.collect(meta, body, styles, property, heading_level, covers, insert_marker, marker, baselines)
   local groups, order = {}, {}
   --- Keep XML paragraphs outside the serializable layout records.
-  local function add(attrs, base, entry)
+  local function add(attrs, base, entry, starts_block)
     local key, length = signature(base, attrs)
     local g = groups[key]
     if not g then
-      g = {attrs=attrs, base=base, length=length, count=0, entries={}}
+      g = {attrs=attrs, base=base, length=length, count=0, blocks=0, entries={}}
       groups[key], order[#order+1] = g, g
     end
     g.count = g.count + 1
+    if starts_block then g.blocks = g.blocks + 1 end
     g.entries[g.count] = entry
+    return key
   end
   for _, record in ipairs(covers) do
-    add(record.cover, record.inCell and 'Table Text' or 'Body Text', {record=record})
+    if record.inCell then
+      add(record.cover, 'Table Text', {record=record}, true)
+    end
   end
   local body_base = baselines and baselines['Body Text'] or nil
+  local prev_key = nil
   for _, p in ipairs(body.children) do
-    if type(p)=='table' then
-      local attrs = direct(p, styles, property, heading_level)
-      if attrs and next(attrs) then
-        -- Skip paragraphs whose direct formatting merely duplicates effective Body Text.
-        if next(reuse.diff(attrs, body_base)) then
-          add(attrs, 'Body Text', {paragraph=p})
+    if type(p) == 'table' then
+      local key = nil
+      if p._coverRecord then
+        key = add(p._coverRecord.cover, 'Body Text', {record=p._coverRecord}, false)
+        if key ~= prev_key then groups[key].blocks = groups[key].blocks + 1 end
+        prev_key = xml.child(xml.child(p, 'pPr'), 'sectPr') and nil or key
+      elseif xml.is(p, 'p') then
+        local attrs = direct(p, styles, property, heading_level)
+        if attrs and next(attrs) and next(reuse.diff(attrs, body_base)) then
+          key = add(attrs, 'Body Text', {paragraph=p}, false)
+          if key ~= prev_key then groups[key].blocks = groups[key].blocks + 1 end
+          prev_key = xml.child(xml.child(p, 'pPr'), 'sectPr') and nil or key
+        elseif breaks_run(p) then
+          prev_key = nil
         end
+      else
+        prev_key = nil
       end
     end
   end
@@ -339,7 +369,7 @@ function reuse.collect(meta, body, styles, property, heading_level, covers, inse
   local reserved = {}
   for _, name in pairs(styles.names) do reserved[name:lower()] = true end
   for _, group in ipairs(order) do
-    if group.count < 2 then goto continue end
+    if group.blocks < 2 then goto continue end
     local name = 'Imported ' .. (serial+1)
     while reserved[name:lower()] or result[name] do
       serial = serial + 1
@@ -399,19 +429,39 @@ function reuse.collect(meta, body, styles, property, heading_level, covers, inse
   return count, generated
 end
 
---- Share one fence across consecutive body paragraphs, without crossing section boundaries.
+--- Build a stable merge key for consecutive generated-style or inline-format Divs.
+local function merge_key(block, generated)
+  if block.t ~= 'Div' or block.identifier ~= '' or #block.classes > 0 then return nil end
+  local style = block.attributes['custom-style']
+  if style then
+    return generated[style] and ('style\0' .. style) or nil
+  end
+  if block.attributes.t ~= nil then return nil end
+  local keys = {}
+  for key in pairs(block.attributes) do keys[#keys + 1] = key end
+  if #keys == 0 then return nil end
+  table.sort(keys)
+  local parts = {}
+  for index, key in ipairs(keys) do
+    parts[index] = key .. '=' .. tostring(block.attributes[key])
+  end
+  return 'inline\0' .. table.concat(parts, '\0')
+end
+
+--- Share one fence across consecutive body paragraphs with identical formatting,
+--- without crossing section boundaries.
 function reuse.merge(blocks, generated)
   local result, previous = pandoc.Blocks {}, nil
   for _, block in ipairs(blocks) do
-    local name = block.t == 'Div' and block.attributes['custom-style']
-    if name and generated[name] and previous == name then
+    local key = merge_key(block, generated)
+    if key and previous == key then
       local prior = result[#result]
       prior.content:extend(block.content)
       result[#result] = prior
     else
       result:insert(block)
     end
-    previous = name
+    previous = key
   end
   return result
 end
