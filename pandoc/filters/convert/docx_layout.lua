@@ -450,6 +450,7 @@ function Pandoc(document)
   local section_styles = collect_section_style_texts(body, sections, styles, heading_level, document)
   import_page_settings(document.meta, sections)
   import_heading_alignments(document.meta, body, styles)
+  toc_styles.import_headings(document.meta, body, styles, entries, styles_from, spacing.resolve, heading_level)
   -- Bind blank lines to individual occurrences, even if two figures reuse one file.
   spacing.import(document.meta, body, styles, function(picture, blank)
     insert_marker(picture, marker({imageGap=cover.blank_spacing(blank, styles, property)}))

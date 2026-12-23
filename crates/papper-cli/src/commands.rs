@@ -87,7 +87,15 @@ fn validate_build(args: &BuildArgs) -> Result<()> {
             args.export_reference_doc.is_none(),
             "--export-reference-doc is only supported by the docx target."
         );
+        anyhow::ensure!(
+            !args.update_fields,
+            "--update-fields is only supported by the docx target."
+        );
     }
+    anyhow::ensure!(
+        !(args.update_fields && args.export_reference_doc.is_some()),
+        "--update-fields cannot be combined with --export-reference-doc."
+    );
     anyhow::ensure!(
         !args.start_server || args.target == BuildTarget::Html,
         "--start-server is only supported by the html target."
@@ -643,7 +651,11 @@ pub(crate) fn build_other_with_worker(
             &effective,
             postprocess.then_some(&formatting),
             equations.as_ref(),
-        )
+        )?;
+        if args.update_fields && resident.is_none() {
+            crate::word_fields::update_docx_fields(output, args.logging.verbose)?;
+        }
+        Ok(())
     } else {
         atomic_write(output, &std::fs::read(generated)?)
     }
@@ -927,6 +939,7 @@ fn convert_docx(args: crate::ConvertArgs) -> Result<()> {
         .replace("\r\n", "\n")
         .replace('\r', "\n")
         .replace("](./media/", "](media/");
+    markdown = compact_docx_style_yaml(&markdown);
     let report: serde_json::Value = serde_json::from_slice(&std::fs::read(&crossref_report)?)?;
     if let Some(restored) = &restored_csl {
         let mut csl_fields = String::new();
@@ -1255,4 +1268,273 @@ fn clean(args: CleanArgs) -> Result<()> {
     }
     println!("[OK] Clean complete (outputs, work and project caches).");
     Ok(())
+}
+
+/// Format compact `papperSettings.docxStyle` entries as single-line flow YAML in converted Markdown.
+fn compact_docx_style_yaml(markdown: &str) -> String {
+    let Some(rest) = markdown.strip_prefix("---\n") else {
+        return markdown.to_owned();
+    };
+    let Some((header, tail)) = rest.split_once("\n---\n") else {
+        return markdown.to_owned();
+    };
+    let lines: Vec<&str> = header.split('\n').collect();
+    let mut in_settings = false;
+    let mut start = None;
+    let mut end = lines.len();
+    for (index, line) in lines.iter().enumerate() {
+        if !line.starts_with(' ') && !line.is_empty() {
+            in_settings = *line == "papperSettings:";
+            continue;
+        }
+        if in_settings && *line == "  docxStyle:" {
+            start = Some(index + 1);
+            end = index + 1;
+            while end < lines.len() {
+                let candidate = lines[end];
+                if candidate.is_empty() || candidate.starts_with("   ") {
+                    end += 1;
+                } else {
+                    break;
+                }
+            }
+            break;
+        }
+    }
+    let Some(body_start) = start else {
+        return markdown.to_owned();
+    };
+    if body_start >= end {
+        return markdown.to_owned();
+    }
+    let block = lines[body_start..end].join("\n");
+    let Ok(mapping) = serde_yaml::from_str::<serde_yaml::Mapping>(&block) else {
+        return markdown.to_owned();
+    };
+    let Some(formatted) = render_compact_docx_style_entries(&mapping) else {
+        return markdown.to_owned();
+    };
+    let mut updated = Vec::with_capacity(lines.len());
+    updated.extend(lines[..body_start].iter().copied());
+    updated.extend(formatted.iter().map(String::as_str));
+    updated.extend(lines[end..].iter().copied());
+    format!("---\n{}\n---\n{}", updated.join("\n"), tail)
+}
+
+/// Render each `docxStyle` entry as single-line flow YAML when compact, or multi-line with inline nested maps.
+fn render_compact_docx_style_entries(entries: &serde_yaml::Mapping) -> Option<Vec<String>> {
+    const MAX_INLINE_CHARS: usize = 96;
+    let mut out = Vec::new();
+    for (style_key, style_val) in entries {
+        let key_text = yaml_mapping_key_str(style_key)?;
+        let props = style_val.as_mapping()?;
+        if props.is_empty() {
+            out.push(format!("    {}: {{}}", format_yaml_scalar(key_text, false)));
+            continue;
+        }
+        if props.len() <= 3
+            && count_yaml_leaves(style_val) <= 3
+            && let Some(flow) = format_yaml_flow_value(style_val)
+        {
+            let single = format!("    {}: {flow}", format_yaml_scalar(key_text, false));
+            if single.chars().count() <= MAX_INLINE_CHARS {
+                out.push(single);
+                continue;
+            }
+        }
+        out.push(format!("    {}:", format_yaml_scalar(key_text, false)));
+        for (prop_key, prop_val) in props {
+            let prop_name = yaml_mapping_key_str(prop_key)?;
+            let rendered_key = format_yaml_scalar(prop_name, false);
+            if let Some(nested) = prop_val.as_mapping() {
+                if nested.is_empty() {
+                    out.push(format!("      {rendered_key}: {{}}"));
+                    continue;
+                }
+                if let Some(flow) = format_yaml_flow_value(prop_val) {
+                    let line = format!("      {rendered_key}: {flow}");
+                    if line.chars().count() <= MAX_INLINE_CHARS {
+                        out.push(line);
+                        continue;
+                    }
+                }
+                out.push(format!("      {rendered_key}:"));
+                for (sub_key, sub_val) in nested {
+                    let sub_name = yaml_mapping_key_str(sub_key)?;
+                    let sub_rendered = format_yaml_block_scalar(sub_val)?;
+                    out.push(format!(
+                        "        {}: {sub_rendered}",
+                        format_yaml_scalar(sub_name, false)
+                    ));
+                }
+            } else {
+                let value_rendered = format_yaml_block_scalar(prop_val)?;
+                out.push(format!("      {rendered_key}: {value_rendered}"));
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Extract a string key from a `serde_yaml` mapping key.
+fn yaml_mapping_key_str(value: &serde_yaml::Value) -> Option<&str> {
+    value.as_str()
+}
+
+/// Count scalar leaf properties inside a YAML mapping value.
+fn count_yaml_leaves(value: &serde_yaml::Value) -> usize {
+    match value {
+        serde_yaml::Value::Mapping(map) if !map.is_empty() => {
+            map.values().map(count_yaml_leaves).sum()
+        }
+        _ => 1,
+    }
+}
+
+/// Format a YAML value as an inline flow expression if it contains only simple scalars and maps.
+fn format_yaml_flow_value(value: &serde_yaml::Value) -> Option<String> {
+    match value {
+        serde_yaml::Value::Null => Some("null".to_owned()),
+        serde_yaml::Value::Bool(flag) => Some(if *flag { "true" } else { "false" }.to_owned()),
+        serde_yaml::Value::Number(number) => Some(number.to_string()),
+        serde_yaml::Value::String(text) => {
+            (!text.contains('\n') && !text.contains('\r')).then(|| format_yaml_scalar(text, true))
+        }
+        serde_yaml::Value::Mapping(map) => {
+            let mut items = Vec::with_capacity(map.len());
+            for (k, v) in map {
+                let key_text = yaml_mapping_key_str(k)?;
+                let rendered_val = format_yaml_flow_value(v)?;
+                items.push(format!(
+                    "{}: {rendered_val}",
+                    format_yaml_scalar(key_text, true)
+                ));
+            }
+            Some(format!("{{{}}}", items.join(", ")))
+        }
+        serde_yaml::Value::Sequence(_) | serde_yaml::Value::Tagged(_) => None,
+    }
+}
+
+/// Format a leaf YAML scalar for block-style `key: value` emission.
+fn format_yaml_block_scalar(value: &serde_yaml::Value) -> Option<String> {
+    match value {
+        serde_yaml::Value::Null => Some("null".to_owned()),
+        serde_yaml::Value::Bool(flag) => Some(if *flag { "true" } else { "false" }.to_owned()),
+        serde_yaml::Value::Number(number) => Some(number.to_string()),
+        serde_yaml::Value::String(text) => {
+            (!text.contains('\n') && !text.contains('\r')).then(|| format_yaml_scalar(text, false))
+        }
+        _ => None,
+    }
+}
+
+/// Quote a string scalar when required for unambiguous YAML block or flow parsing.
+fn format_yaml_scalar(text: &str, flow: bool) -> String {
+    let needs_quotes = text.is_empty()
+        || text.trim() != text
+        || text.chars().any(|ch| ch.is_control())
+        || text.starts_with([
+            '-', '?', ':', ',', '[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '\'', '"', '%',
+            '@', '`',
+        ])
+        || text.contains(": ")
+        || text.contains(" #")
+        || text.ends_with(':')
+        || (flow && text.contains([',', '[', ']', '{', '}']))
+        || is_ambiguous_yaml_scalar(text);
+    if needs_quotes {
+        serde_json::to_string(text).unwrap_or_else(|_| format!("\"{text}\""))
+    } else {
+        text.to_owned()
+    }
+}
+
+/// Return true when an unquoted YAML scalar would parse as null, bool, or a number instead of a string.
+fn is_ambiguous_yaml_scalar(text: &str) -> bool {
+    matches!(
+        text.to_ascii_lowercase().as_str(),
+        "null"
+            | "~"
+            | "true"
+            | "false"
+            | "yes"
+            | "no"
+            | "on"
+            | "off"
+            | "y"
+            | "n"
+            | ".nan"
+            | ".inf"
+            | "+.inf"
+            | "-.inf"
+    ) || text.parse::<f64>().is_ok()
+        || text.starts_with("0x")
+        || text.starts_with("0X")
+        || text.starts_with("0o")
+        || text.starts_with("0O")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compact_docx_style_yaml;
+
+    #[test]
+    fn compacts_short_docx_style_entries_and_preserves_yaml_semantics() {
+        let source = "\
+---
+lang: zh-CN
+papperSettings:
+  docxShowLineNumbers: false
+  docxStyle:
+    标题 1:
+      alignment: center
+    标题 2:
+      fontSize: 15pt
+      paragraphSpacing:
+        after: 0.5 lines
+        before: 0.5 lines
+    Imported 1:
+      alignment: left
+      basedOn: Body Text
+      firstLineIndentChars: \"2.0\"
+      fontColor: \"#115588\"
+      fontFamily:
+        chinese: 黑体
+        western: Times New Roman
+      fontSize: 14pt
+      paragraphSpacing:
+        after: 0pt
+        before: 0pt
+      type: paragraph
+  docxFooter:
+    alignment: center
+    content: ''
+---
+
+Body
+";
+        let compacted = compact_docx_style_yaml(source);
+        assert!(compacted.contains("    标题 1: {alignment: center}\n"));
+        assert!(compacted.contains(
+            "    标题 2: {fontSize: 15pt, paragraphSpacing: {after: 0.5 lines, before: 0.5 lines}}\n"
+        ));
+        assert!(compacted.contains("      fontFamily: {chinese: 黑体, western: Times New Roman}\n"));
+        assert!(compacted.contains("      fontColor: \"#115588\"\n"));
+        assert!(compacted.contains("      firstLineIndentChars: \"2.0\"\n"));
+
+        let before_yaml: serde_yaml::Value =
+            serde_yaml::from_str(source.strip_prefix("---\n").unwrap().split("\n---\n").next().unwrap())
+                .unwrap();
+        let after_yaml: serde_yaml::Value = serde_yaml::from_str(
+            compacted
+                .strip_prefix("---\n")
+                .unwrap()
+                .split("\n---\n")
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(before_yaml, after_yaml);
+    }
 }

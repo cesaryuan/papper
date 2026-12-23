@@ -9,29 +9,26 @@ papperSettings:
   docxPageWidth: 612pt
   docxShowLineNumbers: false
   docxStyle:
+    Heading 1:
+      fontFamily: {western: Calibri}
+      fontSize: 14pt
+      lineSpacing: 1.15
+      paragraphSpacing: {after: 0pt, before: 24pt}
     Imported 2:
       alignment: left
       basedOn: Table Text
-      fontFamily:
-        chinese: 黑体
-        western: Times New Roman
+      fontFamily: {chinese: 黑体, western: Times New Roman}
       fontSize: 14pt
       lineSpacing: 22pt
-      paragraphSpacing:
-        after: 0pt
-        before: 0pt
+      paragraphSpacing: {after: 0pt, before: 0pt}
       type: paragraph
     Imported 3:
       alignment: left
       basedOn: Body Text
-      fontFamily:
-        chinese: 黑体
-        western: Times New Roman
+      fontFamily: {chinese: 黑体, western: Times New Roman}
       fontSize: 14pt
       lineSpacing: 22pt
-      paragraphSpacing:
-        after: 0pt
-        before: 0pt
+      paragraphSpacing: {after: 0pt, before: 0pt}
       type: paragraph
   docxFooter:
     alignment: left

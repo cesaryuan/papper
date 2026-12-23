@@ -105,6 +105,8 @@ docxStyle:
   题注:
     fontSize: 五号
     bold: false
+  目录 1:
+    bold: false
 
 # 审稿回复输出的覆盖配置。`papper build reply` 会将上方的顶层元数据与本节合并，
 # 并在生成回复时优先采用本节中的值。

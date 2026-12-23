@@ -282,3 +282,98 @@ Body.
     assert '[Abstract](#abstract){page="I"}' in rt_md
     assert '[Chapter 1 Intro](#intro){page="1"}' in rt_md
     assert '[1.1 Details](#details){page="2"}' in rt_md
+
+
+def test_update_fields_validation_and_word_refresh(tmp_path: Path) -> None:
+    """Validate --update-fields target checks and verify real Word pagination refresh on Windows."""
+    import sys
+
+    md = tmp_path / "doc.md"
+    md.write_text(
+        """---
+title: Update fields test
+papperSettings:
+  mathtype: false
+---
+
+[]{t="sectionBreak" kind="continuous" pageFormat="upperRoman" pageStart="1" footer='[]{t="pageNum"}'}
+
+# Abstract {.unnumbered}
+
+See methods on page []{t="pageRef" target="sec:methods" result="99"}.
+
+# Contents {.unnumbered}
+
+::: {.manual-toc}
+- [Abstract](#abstract){page="X"}
+- [Chapter 1 Intro](#sec:intro){page="99"}
+- [Chapter 2 Methods](#sec:methods){page="99"}
+:::
+
+[]{t="sectionBreak" kind="nextPage" pageFormat="decimal" pageStart="1"}
+
+# Intro {#sec:intro}
+
+First body page.
+
+[]{t="pageBreak"}
+
+# Methods {#sec:methods}
+
+Second body page.
+""",
+        encoding="utf-8",
+    )
+
+    # Non-DOCX target and --export-reference-doc must reject --update-fields cleanly.
+    bad_html = run_papper(["build", "html", "-m", str(md), "-o", str(tmp_path / "doc.html"), "--update-fields"], tmp_path)
+    assert bad_html.returncode != 0
+    assert "--update-fields" in (bad_html.stdout + bad_html.stderr)
+
+    bad_export = run_papper(
+        ["build", "docx", "-m", str(md), "--export-reference-doc", str(tmp_path / "ref.docx"), "--update-fields"],
+        tmp_path,
+    )
+    assert bad_export.returncode != 0
+    assert "--update-fields" in (bad_export.stdout + bad_export.stderr)
+
+    if sys.platform != "win32":
+        return
+
+    out_docx = tmp_path / "updated.docx"
+    res = run_papper(
+        ["build", "docx", "-m", str(md), "-o", str(out_docx), "--no-mathtype", "--update-fields"],
+        tmp_path,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+
+    with ZipFile(out_docx) as archive:
+        xml = etree.fromstring(archive.read("word/document.xml"))
+
+    # Collect cached PAGEREF results written back by Microsoft Word.
+    pageref_results: list[str] = []
+    for p in xml.iter(f"{W}p"):
+        in_pageref = False
+        separated = False
+        buf: list[str] = []
+        for el in p.iter():
+            if el.tag == f"{W}fldChar":
+                kind = el.get(f"{W}fldCharType")
+                if kind == "begin":
+                    in_pageref, separated, buf = False, False, []
+                elif kind == "separate" and in_pageref:
+                    separated = True
+                elif kind == "end" and in_pageref:
+                    pageref_results.append("".join(buf).strip())
+                    in_pageref, separated, buf = False, False, []
+            elif el.tag == f"{W}instrText" and el.text and "PAGEREF " in el.text:
+                in_pageref = True
+            elif el.tag == f"{W}t" and in_pageref and separated and el.text:
+                buf.append(el.text)
+    # Body pageRef (2) + manual TOC entries (I, 1, 2).
+    assert pageref_results == ["2", "I", "1", "2"], pageref_results
+    # Dirty flags must be cleared so Word does not overwrite them prematurely on open.
+    dirty_count = sum(
+        1 for el in xml.iter(f"{W}fldChar") if el.get(f"{W}dirty") == "true"
+    )
+    assert dirty_count == 0

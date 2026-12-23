@@ -56,10 +56,10 @@ impl ParagraphBorderStyles {
             .map(|style| {
                 let style = &style.effective;
                 [
-                    style.left.unwrap_or(0.0),
-                    style.right.unwrap_or(0.0),
-                    style.before.unwrap_or(0.0),
-                    style.after.unwrap_or(0.0),
+                    style.left.map_or(0.0, CssDimension::approx_points),
+                    style.right.map_or(0.0, CssDimension::approx_points),
+                    style.before.map_or(0.0, CssDimension::approx_points),
+                    style.after.map_or(0.0, CssDimension::approx_points),
                 ]
             })
             .unwrap_or([0.0; 4])

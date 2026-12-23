@@ -167,8 +167,12 @@ pub(super) fn normalized_style_spec(record: &Map<String, Value>) -> StyleSpec {
                     general(value)
                 }
             }),
-        before: number("space_before_pt"),
-        after: number("space_after_pt"),
+        before: number("space_before_lines")
+            .map(CssDimension::Lines)
+            .or_else(|| number("space_before_pt").map(CssDimension::Points)),
+        after: number("space_after_lines")
+            .map(CssDimension::Lines)
+            .or_else(|| number("space_after_pt").map(CssDimension::Points)),
         alignment: record
             .get("alignment")
             .and_then(Value::as_str)
@@ -177,8 +181,12 @@ pub(super) fn normalized_style_spec(record: &Map<String, Value>) -> StyleSpec {
             .map(|value| format!("{}em", general(value)))
             // A hanging indent is stored as a negative first-line length in EMUs too.
             .or_else(|| length("first_line_indent").map(|points| format!("{}pt", general(points)))),
-        left: length("left_indent"),
-        right: length("right_indent"),
+        left: number("left_indent_chars")
+            .map(CssDimension::Chars)
+            .or_else(|| length("left_indent").map(CssDimension::Points)),
+        right: number("right_indent_chars")
+            .map(CssDimension::Chars)
+            .or_else(|| length("right_indent").map(CssDimension::Points)),
         paragraph_borders: record
             .get("paragraph_borders")
             .cloned()

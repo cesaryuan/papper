@@ -140,6 +140,8 @@ papperSettings:
     document = Document(output)
     first, second = document.paragraphs
     assert first.style.name == second.style.name == "封面项目"
+    assert first.style.element.find(qn("w:qFormat")) is not None
+    assert first.style.element.find(qn("w:semiHidden")) is None
     assert first.style.font.size.pt == 14 and second.runs[0].font.size.pt == 16
     parent = first.style.base_style
     assert parent.name == "封面基础" and parent.base_style.name == "Normal"

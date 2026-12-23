@@ -728,16 +728,26 @@ Leave `tableEqns`, `eqnBlockTemplate`, and `eqnBlockInlineMath` out of
 ## One-Off DOCX Builds
 
 Use DOCX command-line flags to override MathType conversion, select Chinese
-language defaults, or use and export a Word reference document for one build.
+language defaults, refresh Word directories and fields, or use and export a
+Word reference document for one build.
 
 ```powershell
 papper build docx --mathtype
 papper build docx --no-mathtype
 papper build docx --lang zh-cn
+papper build docx --update-fields
 ```
 
 The command-line value has higher priority than `style.yml`. These flags apply
 only to `papper build docx`.
+
+Use `--update-fields` on Windows when desktop Microsoft Word is installed to
+recalculate automatic directories (`toc`, `listofFigures`, `listofTables`),
+manual directories (`.manual-toc`), `pageRef`, `REF`, and header/footer fields
+after building and save the finalized page numbers into the DOCX. The update
+runs on a temporary copy without quitting Word or closing other open documents,
+so the output opens immediately with final page numbers. `--update-fields`
+cannot be combined with `--export-reference-doc`.
 
 Set `docxReferenceDoc` in `style.yml` to use a Word reference document for the
 project. Set `papperSettings.docxReferenceDoc` in Markdown to override it for a
@@ -873,8 +883,10 @@ Always use full YAML field names such as `fontSize`. Short names such as
 Use `TOC 1` through `TOC 9` (also `目录 1` through `目录 9`) for the entries in
 both automatic Word tables of contents (`[]{t="toc"}`) and manual tables of
 contents (`::: {.manual-toc}`). The bundled reference uses 黑体 for level 1 and
-宋体 for levels 2 and 3. Setting the directory font leaves the corresponding
-headings in the body unchanged. To style a manual directory differently from an
+宋体 for levels 2 and 3, and bases `TOC 1` through `TOC 9` on `Normal` rather
+than `Heading 1` through `Heading 3`. Changing heading styles therefore does not
+affect directory entries, and setting the directory font leaves the
+corresponding headings in the body unchanged. To style a manual directory differently from an
 automatic one in the same document, attach local paragraph formatting attributes
 directly on the `::: {.manual-toc}` block. This `style.yml` example changes
 level 2 only.
@@ -950,7 +962,7 @@ docxStyle:
       after: 0pt
 ```
 
-Use point values for paragraph spacing, such as `6pt`. The first-line indent is written as a Word character-based indent, so `2` means two characters rather than a fixed centimeter or inch value. Fields that are omitted from a style block are left unchanged in the DOCX style.
+Paragraph spacing accepts physical length units (`pt`/`磅`, `cm`/`厘米`, `mm`/`毫米`, `in`/`英寸`, with bare numbers treated as points) as well as Word line units (`lines`/`line`/`行`, such as `0.5 lines` or `0.8行`). The first-line indent is written as a Word character-based indent, so `2` means two characters rather than a fixed centimeter or inch value. Fields that are omitted from a style block are left unchanged in the DOCX style.
 
 Common style fields under `docxStyle` include:
 
@@ -958,11 +970,11 @@ Common style fields under `docxStyle` include:
 - `bold`: `true` or `false`
 - `fontSize`: font size such as `10.5pt` or Chinese Word sizes like `小五` and `四号`
 - `fontColor`: font color such as `"#000000"`, `"rgb(0, 0, 0)"`, or `[0, 0, 0]`; quote a hexadecimal value so YAML does not treat it as a comment
-- `lineSpacing`: a positive line multiple such as `1.5`, the named values `single`, `one-half`, or `double`, or an exact point value such as `18pt`
+- `lineSpacing`: a positive line multiple such as `1.5` or `1.5 lines`, the named values `single`, `one-half`, or `double`, or an exact length such as `18pt`, `0.7cm`, or `8mm`
 - `alignment`: `left`, `center`, `right`, `justify`, or `distribute`; `centre` is an alias for `center`
 - `firstLineIndentChars`: Word character-based first-line indent
-- `indentation`: length-based `left`, `right`, `firstLine`, or `hanging` indent values such as `0.5cm`
-- `paragraphSpacing`: `before` and `after` spacing values such as `6pt`
+- `indentation`: `left`, `right`, `firstLine`, or `hanging` indent values in physical lengths (`pt`, `cm`, `mm`, `in`, such as `0.5cm`); `left` and `right` also accept character widths (`ch`, `chars`, `字符`, such as `2ch`)
+- `paragraphSpacing`: `before` and `after` spacing values in physical lengths (`pt`, `cm`, `mm`, `in`) or line counts (`lines`, `line`, `行`), such as `6pt`, `0.3cm`, or `0.5 lines`
 - `borders`: a CSS-like border string, or a mapping of individual paragraph borders
 
 Character styles accept only the text properties `fontFamily`, `fontSize`,

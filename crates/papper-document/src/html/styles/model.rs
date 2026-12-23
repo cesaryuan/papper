@@ -25,6 +25,33 @@ pub(super) struct ReferenceStyles {
     pub(super) defaults: StyleSpec,
 }
 
+/// Represent paragraph spacing or side indentation in points, lines, or character widths.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum CssDimension {
+    Points(f64),
+    Lines(f64),
+    Chars(f64),
+}
+
+impl CssDimension {
+    /// Format a CSS length preserving existing point output and adding lh/em for lines/chars.
+    pub(super) fn to_css(self) -> String {
+        match self {
+            Self::Points(value) => format!("{}pt", general(value)),
+            Self::Lines(value) => format!("{}lh", general(value)),
+            Self::Chars(value) => format!("{}em", general(value)),
+        }
+    }
+
+    /// Estimate points for border-group margin comparison when relative units are used.
+    pub(super) fn approx_points(self) -> f64 {
+        match self {
+            Self::Points(value) => value,
+            Self::Lines(value) | Self::Chars(value) => value * 12.0,
+        }
+    }
+}
+
 /// Effective formatting declared by a Word paragraph, character, or table style.
 #[derive(Clone, Default)]
 pub(super) struct StyleSpec {
@@ -35,12 +62,12 @@ pub(super) struct StyleSpec {
     pub(super) italic: Option<bool>,
     pub(super) color: Option<[u8; 3]>,
     pub(super) line_height: Option<String>,
-    pub(super) before: Option<f64>,
-    pub(super) after: Option<f64>,
+    pub(super) before: Option<CssDimension>,
+    pub(super) after: Option<CssDimension>,
     pub(super) alignment: Option<String>,
     pub(super) first_line: Option<String>,
-    pub(super) left: Option<f64>,
-    pub(super) right: Option<f64>,
+    pub(super) left: Option<CssDimension>,
+    pub(super) right: Option<CssDimension>,
     pub(super) cell_top: Option<f64>,
     pub(super) cell_right: Option<f64>,
     pub(super) cell_bottom: Option<f64>,
@@ -54,10 +81,10 @@ impl StyleSpec {
     /// Reset browser paragraph spacing when Word supplies none or the caption owns it.
     pub(super) fn zero_paragraph_spacing() -> Self {
         Self {
-            before: Some(0.0),
-            after: Some(0.0),
-            left: Some(0.0),
-            right: Some(0.0),
+            before: Some(CssDimension::Points(0.0)),
+            after: Some(CssDimension::Points(0.0)),
+            left: Some(CssDimension::Points(0.0)),
+            right: Some(CssDimension::Points(0.0)),
             first_line: Some("0pt".into()),
             ..Self::default()
         }

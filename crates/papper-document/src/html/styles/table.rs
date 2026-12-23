@@ -11,18 +11,22 @@ pub(super) fn table_padding_css(
 ) -> String {
     let default = StyleSpec::default();
     let table = table.unwrap_or(&default);
-    let values = [
-        ("--pmt-table-cell-margin-top", table.cell_top),
-        ("--pmt-table-cell-margin-right", table.cell_right),
-        ("--pmt-table-cell-margin-bottom", table.cell_bottom),
-        ("--pmt-table-cell-margin-left", table.cell_left),
+    let variables = [
+        ("--pmt-table-cell-margin-top", table.cell_top.map(CssDimension::Points)),
+        ("--pmt-table-cell-margin-right", table.cell_right.map(CssDimension::Points)),
+        ("--pmt-table-cell-margin-bottom", table.cell_bottom.map(CssDimension::Points)),
+        ("--pmt-table-cell-margin-left", table.cell_left.map(CssDimension::Points)),
         ("--pmt-table-text-before", paragraph.before),
         ("--pmt-table-text-after", paragraph.after),
-    ];
-    let variables = values
-        .into_iter()
-        .map(|(key, value)| format!("  {key}: {}pt;", general(value.unwrap_or(0.0))))
-        .collect();
+    ]
+    .into_iter()
+    .map(|(key, value)| {
+        format!(
+            "  {key}: {};",
+            value.unwrap_or(CssDimension::Points(0.0)).to_css()
+        )
+    })
+    .collect();
     let mut writer = CssWriter::default();
     let source = CssSource::table_spacing(label);
     writer.rule(
@@ -32,18 +36,22 @@ pub(super) fn table_padding_css(
     );
     writer.rule(
         &source,
-        cell_padding_rule("table td, table th".into(), 0.0, 0.0),
+        cell_padding_rule(
+            "table td, table th".into(),
+            CssDimension::Points(0.0),
+            CssDimension::Points(0.0),
+        ),
         "table cells",
     );
     writer.finish()
 }
 
 /// Reuse the same padding formula for default tables and custom direct-cell rules.
-fn cell_padding_rule(cells: String, before: f64, after: f64) -> CssRule {
+fn cell_padding_rule(cells: String, before: CssDimension, after: CssDimension) -> CssRule {
     CssRule::new(cells, vec![
-        format!("  padding-top: calc(var(--pmt-table-cell-margin-top, 0pt) + var(--pmt-table-text-before, {}pt));", general(before)),
+        format!("  padding-top: calc(var(--pmt-table-cell-margin-top, 0pt) + var(--pmt-table-text-before, {}));", before.to_css()),
         "  padding-right: var(--pmt-table-cell-margin-right, 0pt);".into(),
-        format!("  padding-bottom: calc(var(--pmt-table-cell-margin-bottom, 0pt) + var(--pmt-table-text-after, {}pt));", general(after)),
+        format!("  padding-bottom: calc(var(--pmt-table-cell-margin-bottom, 0pt) + var(--pmt-table-text-after, {}));", after.to_css()),
         "  padding-left: var(--pmt-table-cell-margin-left, 0pt);".into(),
     ]).explain("Add cell margins to Table Text paragraph spacing; inherited variables preserve configured and per-table overrides")
 }
@@ -149,8 +157,12 @@ pub(super) fn table_geometry_rules(
         }
     }
     if custom && reset {
-        let before = table_text.and_then(|style| style.before).unwrap_or(0.0);
-        let after = table_text.and_then(|style| style.after).unwrap_or(0.0);
+        let before = table_text
+            .and_then(|style| style.before)
+            .unwrap_or(CssDimension::Points(0.0));
+        let after = table_text
+            .and_then(|style| style.after)
+            .unwrap_or(CssDimension::Points(0.0));
         rules.push(cell_padding_rule(cells, before, after));
     }
     rules

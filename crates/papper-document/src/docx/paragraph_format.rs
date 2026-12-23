@@ -126,10 +126,23 @@ fn reset_inherited_indents(
                 properties.set("w:firstLineChars", "0");
                 properties.set("w:hangingChars", "0");
             }
-            for (side, character_attribute) in [("left", "w:leftChars"), ("right", "w:rightChars")]
-            {
-                if indent.contains_key(side) {
-                    properties.set(character_attribute, "0");
+            for (side, physical_attr, character_attribute) in [
+                ("left", "w:left", "w:leftChars"),
+                ("right", "w:right", "w:rightChars"),
+            ] {
+                if let Some(value) = indent.get(side) {
+                    match papper_core::style_values::parse_indent(
+                        value,
+                        &format!("paragraph format.indentation.{side}"),
+                    ) {
+                        Ok(papper_core::style_values::IndentValue::Chars(_)) => {
+                            properties.set(physical_attr, "0");
+                        }
+                        Ok(papper_core::style_values::IndentValue::Length(_)) => {
+                            properties.set(character_attribute, "0");
+                        }
+                        Err(_) => {}
+                    }
                 }
             }
         }

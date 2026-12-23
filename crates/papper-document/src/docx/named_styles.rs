@@ -36,6 +36,12 @@ fn lookup<'a>(styles: &'a Element, name: &str) -> Option<&'a Element> {
     }
 }
 
+/// Match auto-generated `Imported <n>` styles created during DOCX conversion.
+fn is_imported_style(name: &str) -> bool {
+    name.strip_prefix("Imported ")
+        .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Create only explicitly typed styles, then resolve parent links in any declaration order.
 pub(super) fn declare<'a>(
     styles: &mut Element,
@@ -90,7 +96,13 @@ pub(super) fn declare<'a>(
                 {
                     style.word("w:basedOn").set("w:val", base);
                 }
-                style.word("w:qFormat");
+                if is_imported_style(name) {
+                    // Keep auto-generated conversion styles out of Word's Styles Gallery and default list.
+                    style.word("w:uiPriority").set("w:val", "99");
+                    style.word("w:semiHidden");
+                } else {
+                    style.word("w:qFormat");
+                }
                 styles.push(style);
             }
         }

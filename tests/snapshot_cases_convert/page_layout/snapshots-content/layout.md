@@ -9,6 +9,12 @@ papperSettings:
     top: 72.0pt
   docxPageWidth: 612pt
   docxShowLineNumbers: false
+  docxStyle:
+    Heading 1:
+      fontFamily: {western: Calibri}
+      fontSize: 14pt
+      lineSpacing: 1.15
+      paragraphSpacing: {after: 0pt, before: 24pt}
   docxFooter:
     alignment: center
     content: Page **[]{t="pageNum" format="upperRoman"}** of []{t="field" instruction="NUMPAGES" result="12"}

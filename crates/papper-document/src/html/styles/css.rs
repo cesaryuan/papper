@@ -81,7 +81,7 @@ pub(super) fn style_declarations(
         (
             "margin-top",
             if paragraph_metrics {
-                points(style.before)
+                style.before.map(CssDimension::to_css)
             } else {
                 None
             },
@@ -89,7 +89,7 @@ pub(super) fn style_declarations(
         (
             "margin-bottom",
             if paragraph_metrics {
-                points(style.after)
+                style.after.map(CssDimension::to_css)
             } else {
                 None
             },
@@ -106,7 +106,7 @@ pub(super) fn style_declarations(
         (
             "margin-left",
             if paragraph_metrics {
-                points(style.left)
+                style.left.map(CssDimension::to_css)
             } else {
                 None
             },
@@ -114,7 +114,7 @@ pub(super) fn style_declarations(
         (
             "margin-right",
             if paragraph_metrics {
-                points(style.right)
+                style.right.map(CssDimension::to_css)
             } else {
                 None
             },

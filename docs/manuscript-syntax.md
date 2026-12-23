@@ -341,12 +341,12 @@ YAML. The fields `type` and `basedOn` belong only in named style definitions.
 | `size` | `fontSize` | `size="10.5pt"` or `size="小五"` |
 | `color` | `fontColor` | `color="#005588"` |
 | `bold` | `bold` | `bold="true"` or `bold="false"` |
-| `line` | `lineSpacing` | `line="1.5"`, `line="double"`, or `line="18pt"` |
+| `line` | `lineSpacing` | `line="1.5"`, `line="double"`, `line="18pt"`, or `line="0.7cm"` |
 | `align` | `alignment` | `align="left"`, `"center"`, `"right"`, `"justify"`, or `"distribute"` |
 | `indent-ch` | `firstLineIndentChars` | `indent-ch="0"` |
-| `indent-left`, `indent-right` | `indentation.left`, `indentation.right` | `indent-left="0.5cm"` |
+| `indent-left`, `indent-right` | `indentation.left`, `indentation.right` | `indent-left="0.5cm"` or `indent-left="2ch"` |
 | `indent`, `hanging` | `indentation.firstLine`, `indentation.hanging` | `hanging="6pt"` |
-| `before`, `after` | `paragraphSpacing.before`, `paragraphSpacing.after` | `after="6pt"` |
+| `before`, `after` | `paragraphSpacing.before`, `paragraphSpacing.after` | `after="6pt"`, `after="0.3cm"`, or `before="0.5 lines"` |
 | `border` | `borders` | `border="0.75pt solid #666666"` |
 | `border-all`, `border-top`, `border-bottom`, `border-left`, `border-right` | `borders.all`, `borders.top`, `borders.bottom`, `borders.left`, `borders.right` | `border-left="2pt solid #808080"` |
 | `border-mid`, `border-gap` | `borders.between`, `borders.space` | `border-mid="none" border-gap="4pt"` |
@@ -559,7 +559,10 @@ update a directory before it finishes paginating a long document. If you see
 `Update field in Word.` or repeated page numbers, wait for pagination to finish,
 right-click the directory in desktop Word and choose **Update Field**, then
 **Update entire table**. If the directory changes length, update its page
-numbers again after pagination. Other viewers may require a manual update or
+numbers again after pagination. On Windows with desktop Word installed, you can
+also pass `papper build docx --update-fields` to recalculate all directories and
+fields automatically after building so the DOCX opens with final page numbers.
+Other viewers may require a manual update or
 may lack support for Word fields.
 
 ### Manual Table of Contents
@@ -615,7 +618,8 @@ directory independently of the Chinese directory.
 Each linked page number respects the target section's `pageFormat` (such as
 Roman front matter and decimal chapters). In desktop Word, select the manual
 directory (or press `Ctrl+A`) and press `F9` to recalculate all page numbers
-after pagination changes. If a linked `#target` does not exist in the
+after pagination changes, or run `papper build docx --update-fields` on Windows
+to save updated page numbers directly into the output DOCX. If a linked `#target` does not exist in the
 manuscript, the DOCX build emits a warning and attaches a review comment by
 **Papper** on that entry instead of failing the build.
 
@@ -2009,7 +2013,9 @@ Both modes keep full YAML field names and the same style references.
 When a combination of direct formatting repeats often enough to save space,
 Convert can place it under `papperSettings.docxStyle` as `Imported 1`,
 `Imported 2` and so on. Edit a definition once to update all paragraphs with
-the corresponding `custom-style`. For a single exception add a local attribute
+the corresponding `custom-style`. Auto-generated `Imported N` styles stay
+hidden from Word's Styles Gallery by default so they do not clutter the ribbon.
+For a single exception add a local attribute
 such as `size="12pt"`. Adjacent paragraphs can share one block. This applies to
 recognized cover paragraphs, cover table cells and simple unnumbered body text.
 It does not recreate the original custom style hierarchy.

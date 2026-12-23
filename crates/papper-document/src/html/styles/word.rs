@@ -208,12 +208,24 @@ fn read_style_properties(
         italic: boolean(run.and_then(|item| child(item, "i"))),
         color,
         line_height: line_height(spacing)?,
-        before: amount(spacing, "before", 20.0)?,
-        after: amount(spacing, "after", 20.0)?,
+        before: amount(spacing, "beforeLines", 100.0)?
+            .filter(|value| *value > 0.0)
+            .map(CssDimension::Lines)
+            .or(amount(spacing, "before", 20.0)?.map(CssDimension::Points)),
+        after: amount(spacing, "afterLines", 100.0)?
+            .filter(|value| *value > 0.0)
+            .map(CssDimension::Lines)
+            .or(amount(spacing, "after", 20.0)?.map(CssDimension::Points)),
         alignment: attr(paragraph.and_then(|item| child(item, "jc")), "val"),
         first_line,
-        left: amount(indent, "left", 20.0)?,
-        right: amount(indent, "right", 20.0)?,
+        left: amount(indent, "leftChars", 100.0)?
+            .filter(|value| *value != 0.0)
+            .map(CssDimension::Chars)
+            .or(amount(indent, "left", 20.0)?.map(CssDimension::Points)),
+        right: amount(indent, "rightChars", 100.0)?
+            .filter(|value| *value != 0.0)
+            .map(CssDimension::Chars)
+            .or(amount(indent, "right", 20.0)?.map(CssDimension::Points)),
         cell_top: cell_margin(table, "top")?,
         cell_right: cell_margin(table, "right")?,
         cell_bottom: cell_margin(table, "bottom")?,

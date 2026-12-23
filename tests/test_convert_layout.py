@@ -128,6 +128,10 @@ def test_convert_reuses_direct_formatting_without_changing_style_boundaries(
             assert style.base_style.name == base
             assert style.font.size == Pt(14) and style.paragraph_format.line_spacing == Pt(22)
             assert style.element.rPr.rFonts.get(qn("w:eastAsia")) == "黑体"
+            # Auto-generated Imported N styles stay hidden from Word's Styles Gallery by default.
+            assert style.element.find(qn("w:qFormat")) is None
+            assert style.element.find(qn("w:semiHidden")) is not None
+            assert style.element.find(qn("w:unhideWhenUsed")) is None
         assert result.paragraphs[0].runs[0].font.size == Pt(23)
 
 
@@ -173,6 +177,8 @@ def test_convert_toc_style_differences(tmp_path: Path, rust_executable: Path, mo
     document = Document(ROOT / "pandoc/manuscript-template/reference-doc.docx")
     document._element.body.clear_content()
     document.styles["Heading 1"].font.bold = False
+    document.styles["Heading 1"].paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    document.styles["toc 1"].font.bold = False
     # The same font can be inherited in Word and explicit in Papper's template.
     second = document.styles["toc 2"]
     second.base_style = document.styles["Normal"]
@@ -214,13 +220,18 @@ def test_convert_toc_style_differences(tmp_path: Path, rust_executable: Path, mo
         assert not entries
     else:
         if mode == "english":
-            # The English reference inherits bold from Heading 1, the Chinese one clears it.
+            # English TOC 1 is bold in the bundled reference; Chinese defaults clear bold on 目录 1.
             assert entries.pop("TOC 1") == {"bold": False}
         assert set(entries) == {"TOC 3", "TOC 9"}
         assert entries["TOC 9"] == {"lineSpacing": 1.25}
+        assert "    TOC 9: {lineSpacing: 1.25}\n" in markdown
     output = tmp_path / "converted"
     run_papper(rust_executable, output, "build", "docx", "headings.md", "--no-mathtype", "-o", "rebuilt.docx")
     result = Document(output / "rebuilt.docx")
+    if mode != "export":
+        for level in (1, 2, 3):
+            assert result.styles[f"toc {level}"].base_style.name == "Normal"
+    assert result.styles["toc 1"].paragraph_format.alignment != WD_ALIGN_PARAGRAPH.CENTER
     third = result.styles["toc 3"]
     assert third.font.name == "Arial" and third.element.rPr.rFonts.get(qn("w:eastAsia")) == "楷体"
     assert third.font.size == Pt(10.5) and third.font.bold
@@ -1223,10 +1234,10 @@ def test_convert_detects_uniformly_centered_heading_levels_and_rebuilds(
     run_papper(rust_executable, tmp_path, "convert", str(zh_source), "-o", str(zh_out))
     zh_md = (zh_out / "centered-zh.md").read_text(encoding="utf-8")
     zh_meta = yaml.safe_load(zh_md[4:].split("\n---\n", 1)[0])
-    assert zh_meta["papperSettings"]["docxStyle"] == {
-        "标题 1": {"alignment": "center"},
-        "标题 3": {"alignment": "center"},
-    }
+    zh_styles = zh_meta["papperSettings"]["docxStyle"]
+    assert zh_styles["标题 1"]["alignment"] == "center"
+    assert "alignment" not in zh_styles.get("标题 2", {})
+    assert zh_styles["标题 3"]["alignment"] == "center"
 
     zh_rebuilt = tmp_path / "rebuilt-zh.docx"
     run_papper(rust_executable, zh_out, "build", "docx", "centered-zh.md", "-o", str(zh_rebuilt), "--no-mathtype")
@@ -1248,15 +1259,106 @@ def test_convert_detects_uniformly_centered_heading_levels_and_rebuilds(
     run_papper(rust_executable, tmp_path, "convert", str(en_source), "-o", str(en_out))
     en_md = (en_out / "centered-en.md").read_text(encoding="utf-8")
     en_meta = yaml.safe_load(en_md[4:].split("\n---\n", 1)[0])
-    assert en_meta["papperSettings"]["docxStyle"] == {
-        "Heading 1": {"alignment": "center"},
-    }
+    en_styles = en_meta["papperSettings"]["docxStyle"]
+    assert en_styles["Heading 1"]["alignment"] == "center"
+    assert "alignment" not in en_styles.get("Heading 2", {})
+    assert "Heading 3" not in en_styles
 
     en_rebuilt = tmp_path / "rebuilt-en.docx"
     run_papper(rust_executable, en_out, "build", "docx", "centered-en.md", "-o", str(en_rebuilt), "--no-mathtype")
     rebuilt_en = Document(en_rebuilt)
     assert rebuilt_en.styles["Heading 1"].paragraph_format.alignment == WD_ALIGN_PARAGRAPH.CENTER
     assert rebuilt_en.styles["Heading 2"].paragraph_format.alignment != WD_ALIGN_PARAGRAPH.CENTER
+
+
+def test_convert_heading_style_differences_and_line_cm_units_roundtrip(
+    tmp_path: Path, rust_executable: Path,
+) -> None:
+    """Recover Heading 1-3 font/size/bold/spacing diffs (including native lines) and rebuild DOCX/HTML."""
+    doc = Document(ROOT / "pandoc/manuscript-template/reference-doc.docx")
+    doc._element.body.clear_content()
+
+    # Customize Heading 1 (18pt, bold=True vs zh default false, 0.8 lines before/after, KaiTi)
+    # and Heading 2 (15pt, 0.5 lines before, 0.3cm after), leave Heading 3 unused.
+    h1 = doc.styles["Heading 1"]
+    h1.font.size = Pt(18)
+    h1.font.bold = True
+    h1.element.rPr.rFonts.set(qn("w:eastAsia"), "楷体")
+    h1_sp = h1.element.get_or_add_pPr().get_or_add_spacing()
+    h1_sp.set(qn("w:beforeLines"), "80")
+    h1_sp.set(qn("w:afterLines"), "80")
+    h1_sp.set(qn("w:line"), "300")
+    h1_sp.set(qn("w:lineRule"), "auto")
+
+    h2 = doc.styles["Heading 2"]
+    h2.font.size = Pt(15)
+    h2.font.bold = False
+    h2_sp = h2.element.get_or_add_pPr().get_or_add_spacing()
+    h2_sp.set(qn("w:beforeLines"), "50")
+    h2_sp.set(qn("w:after"), "170")  # 8.5pt
+    if h2_sp.get(qn("w:afterLines")) is not None:
+        del h2_sp.attrib[qn("w:afterLines")]
+
+    doc.add_heading("绪论", 1)
+    doc.add_heading("研究背景", 2)
+    doc.add_paragraph("这是一段中文正文，用于验证标题样式差异与行单位段前段后间距的转换与回编。" * 5)
+    src = tmp_path / "heading-styles.docx"
+    doc.save(src)
+
+    out_dir = tmp_path / "converted"
+    run_papper(rust_executable, tmp_path, "convert", str(src), "-o", str(out_dir))
+    md_text = (out_dir / "heading-styles.md").read_text(encoding="utf-8")
+    styles_cfg = yaml.safe_load(md_text[4:].split("\n---\n", 1)[0])["papperSettings"]["docxStyle"]
+    assert styles_cfg["标题 1"] == {
+        "bold": True,
+        "fontFamily": {"chinese": "楷体"},
+        "fontSize": "18pt",
+        "lineSpacing": 1.25,
+        "paragraphSpacing": {"after": "0.8 lines", "before": "0.8 lines"},
+    }
+    assert styles_cfg["标题 2"] == {
+        "fontSize": "15pt",
+        "paragraphSpacing": {"after": "8.5pt", "before": "0.5 lines"},
+    }
+    assert "标题 3" not in styles_cfg
+
+    # Rebuild DOCX and verify Word XML preserves w:beforeLines="80" / "50", line="300", and exact sizes/fonts.
+    rebuilt_docx = tmp_path / "rebuilt.docx"
+    run_papper(rust_executable, out_dir, "build", "docx", "heading-styles.md", "-o", str(rebuilt_docx), "--no-mathtype")
+    rebuilt = Document(rebuilt_docx)
+    rh1_sp = rebuilt.styles["Heading 1"].element.pPr.spacing
+    assert rh1_sp.get(qn("w:beforeLines")) == "80"
+    assert rh1_sp.get(qn("w:afterLines")) == "80"
+    assert rh1_sp.get(qn("w:line")) == "300" and rh1_sp.get(qn("w:lineRule")) == "auto"
+    assert rebuilt.styles["Heading 1"].font.size == Pt(18)
+    assert rebuilt.styles["Heading 1"].font.bold is True
+    assert rebuilt.styles["Heading 1"].element.rPr.rFonts.get(qn("w:eastAsia")) == "楷体"
+    rh2_sp = rebuilt.styles["Heading 2"].element.pPr.spacing
+    assert rh2_sp.get(qn("w:beforeLines")) == "50"
+    assert rh2_sp.get(qn("w:after")) == "170"
+
+    # Also verify HTML build + cm/ch/lines units in local paragraph formatting.
+    unit_md = tmp_path / "units.md"
+    unit_md.write_text(
+        '---\npapperSettings:\n  mathtype: false\n---\n\n'
+        '::: {before="0.5 lines" after="0.5cm" line="0.8cm" indent-left="2ch"}\nUnit test.\n:::\n',
+        encoding="utf-8",
+    )
+    unit_docx = tmp_path / "units.docx"
+    unit_html = tmp_path / "units.html"
+    run_papper(rust_executable, tmp_path, "build", "docx", str(unit_md), "-o", str(unit_docx), "--no-mathtype")
+    run_papper(rust_executable, tmp_path, "build", "html", str(unit_md), "-o", str(unit_html))
+    unit_doc = Document(unit_docx)
+    p = next(par for par in unit_doc.paragraphs if par.text.strip() == "Unit test.")
+    sp = p._p.pPr.spacing
+    assert sp.get(qn("w:beforeLines")) == "50"
+    assert int(sp.get(qn("w:after"))) in (283, 284)  # 0.5cm
+    assert sp.get(qn("w:lineRule")) == "exact"
+    assert int(sp.get(qn("w:line"))) in (453, 454)  # 0.8cm
+    assert p._p.pPr.ind.get(qn("w:leftChars")) == "200"
+    html_text = unit_html.read_text(encoding="utf-8")
+    assert "margin-top: 0.5lh;" in html_text
+    assert "margin-left: 2em;" in html_text
 
 
 def test_convert_preserves_chinese_quotes_borderless_tables_and_declaration_sheet(

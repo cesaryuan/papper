@@ -4,8 +4,9 @@ use super::xml::{Element, Node};
 use anyhow::{Result, bail};
 use papper_core::metadata::{LengthInput, LineNumberMode, PmtSettings};
 use papper_core::style_values::{
-    FirstLineIndents, LayoutLength, LineSpacingAmount, parse_alignment, parse_font_color,
-    parse_font_family, parse_font_size_points, parse_length, parse_line_spacing, parse_number,
+    FirstLineIndents, IndentValue, LayoutLength, LineSpacingAmount, ParagraphSpacingValue,
+    parse_alignment, parse_font_color, parse_font_family, parse_font_size_points, parse_indent,
+    parse_length, parse_line_spacing, parse_number, parse_paragraph_spacing,
 };
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -275,16 +276,24 @@ pub(super) fn apply_paragraph_properties(
         ("after", "w:after", "w:afterLines", "w:afterAutospacing"),
     ] {
         if let Some(value) = field(spacing, side) {
-            let points = papper_core::style_values::parse_points(
-                value,
-                &format!("{prefix}.paragraphSpacing.{side}"),
-            )?;
+            let parsed =
+                parse_paragraph_spacing(value, &format!("{prefix}.paragraphSpacing.{side}"))?;
             let node = properties.word("w:spacing");
-            node.set(
-                attribute,
-                layout_twips(LayoutLength::from_unit(points, "pt")),
-            );
-            node.set(lines_attr, "0");
+            match parsed {
+                ParagraphSpacingValue::Length(length) => {
+                    node.set(attribute, layout_twips(length));
+                    node.set(lines_attr, "0");
+                }
+                ParagraphSpacingValue::Lines(lines) => {
+                    let hundredths = (lines * 100.0).round_ties_even() as i64;
+                    node.set(lines_attr, hundredths);
+                    if hundredths == 0 {
+                        node.set(attribute, "0");
+                    } else {
+                        node.attrs.remove(attribute);
+                    }
+                }
+            }
             node.set(auto_attr, "0");
         }
     }
@@ -314,15 +323,23 @@ pub(super) fn apply_paragraph_properties(
             },
         );
     }
-    for (side, attribute) in [("left", "w:left"), ("right", "w:right")] {
+    for (side, attribute, chars_attr) in [
+        ("left", "w:left", "w:leftChars"),
+        ("right", "w:right", "w:rightChars"),
+    ] {
         if let Some(value) = field(indent, side) {
-            properties.word("w:ind").set(
-                attribute,
-                layout_twips(parse_length(
-                    value,
-                    &format!("{prefix}.indentation.{side}"),
-                )?),
-            );
+            let parsed = parse_indent(value, &format!("{prefix}.indentation.{side}"))?;
+            let indentation = properties.word("w:ind");
+            match parsed {
+                IndentValue::Length(length) => {
+                    indentation.set(attribute, layout_twips(length));
+                    indentation.attrs.remove(chars_attr);
+                }
+                IndentValue::Chars(chars) => {
+                    indentation.set(chars_attr, (chars * 100.0).round_ties_even() as i64);
+                    indentation.attrs.remove(attribute);
+                }
+            }
         }
     }
     if let Some(value) = first.or(hanging) {

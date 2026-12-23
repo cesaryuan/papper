@@ -8,6 +8,7 @@ mod guide;
 mod images;
 mod reply;
 mod tools;
+mod word_fields;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
@@ -183,6 +184,9 @@ pub struct BuildArgs {
     /// Export the effective reference and skip building; omit PATH for reference-doc.docx.
     #[arg(long, value_name = "PATH", num_args = 0..=1, default_missing_value = "reference-doc.docx")]
     pub export_reference_doc: Option<PathBuf>,
+    /// Update Word directories and fields via local Microsoft Word after building (Windows DOCX only).
+    #[arg(long)]
+    pub update_fields: bool,
     /// Start or reuse a background conversion server for HTML builds only.
     #[arg(long)]
     pub start_server: bool,

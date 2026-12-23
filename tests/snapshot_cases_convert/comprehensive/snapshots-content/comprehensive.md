@@ -10,6 +10,15 @@ papperSettings:
     top: 72.0pt
   docxPageWidth: 595.3pt
   docxShowLineNumbers: false
+  docxStyle:
+    Heading 1:
+      bold: false
+      fontSize: 15pt
+      paragraphSpacing: {after: 0pt, before: 0pt}
+    Heading 2:
+      bold: false
+      fontSize: 14pt
+      paragraphSpacing: {after: 0pt, before: 0pt}
   mathtype: true
 bibliography: comprehensive.bib
 ---

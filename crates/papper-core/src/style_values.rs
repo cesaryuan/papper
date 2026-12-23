@@ -104,6 +104,20 @@ pub enum LineSpacingAmount {
     Points(LayoutLength),
 }
 
+/// Keep line-relative paragraph spacing distinct from physical lengths across DOCX and HTML.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ParagraphSpacingValue {
+    Length(LayoutLength),
+    Lines(f64),
+}
+
+/// Keep character-relative side indentation distinct from physical lengths across DOCX and HTML.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum IndentValue {
+    Length(LayoutLength),
+    Chars(f64),
+}
+
 /// Render YAML-like scalar values for user-facing formatting descriptions.
 pub fn display_value(value: &Value) -> String {
     match value {
@@ -145,6 +159,32 @@ fn length_pattern() -> &'static Regex {
     PATTERN.get_or_init(|| {
         Regex::new(r"^(-?\d+(?:\.\d+)?)\s*(pt|磅|cm|厘米|mm|毫米|in|inch|inches|英寸)?$")
             .expect("valid length grammar")
+    })
+}
+
+/// Cache the line-count grammar used by line-relative paragraph and line spacing.
+fn lines_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r"^(-?\d+(?:\.\d+)?)\s*(lines?|行)$").expect("valid lines grammar")
+    })
+}
+
+/// Cache the explicit character-unit grammar for left/right character indentation.
+fn explicit_chars_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r"(?i)^(-?\d+(?:\.\d+)?)\s*(chars?|characters?|ch|字符)$")
+            .expect("valid chars grammar")
+    })
+}
+
+/// Cache the explicit physical-unit grammar for distinguishing fixed lengths from line multiples.
+fn explicit_length_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r"^(-?\d+(?:\.\d+)?)\s*(pt|磅|cm|厘米|mm|毫米|in|inch|inches|英寸)$")
+            .expect("valid explicit length grammar")
     })
 }
 
@@ -237,6 +277,43 @@ pub fn parse_length(value: &Value, field_name: &str) -> Result<LayoutLength> {
     bail!("{field_name} must be a length such as 12pt, 0.5cm, or 0.2in")
 }
 
+/// Parse non-negative paragraph before/after spacing in physical units (pt/cm/mm/in) or lines.
+pub fn parse_paragraph_spacing(value: &Value, field_name: &str) -> Result<ParagraphSpacingValue> {
+    if let Some(raw) = value.as_str()
+        && let Some(captures) = lines_pattern().captures(&raw.trim().to_lowercase())
+    {
+        let lines: f64 = captures[1].parse()?;
+        if lines < 0.0 {
+            bail!("{field_name} must be greater than or equal to 0");
+        }
+        return Ok(ParagraphSpacingValue::Lines(lines));
+    }
+    let length = parse_length(value, field_name).map_err(|_| {
+        anyhow::anyhow!(
+            "{field_name} must be a length or line count such as 6pt, 0.5cm, 0.5 lines, or 0.5行"
+        )
+    })?;
+    if length.0 < 0 {
+        bail!("{field_name} must be greater than or equal to 0");
+    }
+    Ok(ParagraphSpacingValue::Length(length))
+}
+
+/// Parse left/right indentation in physical units (pt/cm/mm/in) or character widths (ch/chars/字符).
+pub fn parse_indent(value: &Value, field_name: &str) -> Result<IndentValue> {
+    if let Some(raw) = value.as_str()
+        && let Some(captures) = explicit_chars_pattern().captures(raw.trim())
+    {
+        return Ok(IndentValue::Chars(captures[1].parse()?));
+    }
+    let length = parse_length(value, field_name).map_err(|_| {
+        anyhow::anyhow!(
+            "{field_name} must be a length or character count such as 12pt, 0.5cm, 2ch, or 2字符"
+        )
+    })?;
+    Ok(IndentValue::Length(length))
+}
+
 /// Parse hex, RGB strings, and three-item RGB arrays into validated channels.
 pub fn parse_font_color(value: &Value, field_name: &str) -> Result<[u8; 3]> {
     let channels: Vec<i64> = if let Some(items) = value.as_array().filter(|items| items.len() == 3)
@@ -292,48 +369,63 @@ fn compact_number(number: f64) -> String {
     rendered.strip_suffix(".0").unwrap_or(&rendered).to_string()
 }
 
-/// Distinguish proportional line spacing from exact point-based line spacing.
+/// Distinguish proportional line spacing from exact physical line spacing (pt/cm/mm/in).
 pub fn parse_line_spacing(value: &Value, field_name: &str) -> Result<LineSpacing> {
-    let (kind, number) = if let Some(number) = numeric_value(value) {
-        ("multiple", number)
-    } else if let Some(raw) = value.as_str() {
-        let cleaned = raw.trim().to_lowercase();
-        let named = match cleaned.as_str() {
-            "single" | "1" => Some(1.0),
-            "one-half" | "onehalf" | "1.5" => Some(1.5),
-            "double" | "2" => Some(2.0),
-            _ => None,
-        };
-        if let Some(number) = named {
-            ("multiple", number)
-        } else if cleaned.ends_with("pt") || cleaned.ends_with('磅') {
-            ("points", parse_points(&Value::String(cleaned), field_name)?)
-        } else {
-            (
-                "multiple",
-                parse_number(&Value::String(cleaned), field_name)?,
-            )
+    if let Some(number) = numeric_value(value) {
+        if number <= 0.0 {
+            bail!("{field_name} must be greater than 0")
         }
-    } else {
+        return Ok(LineSpacing {
+            amount: LineSpacingAmount::Multiple(number),
+            display: compact_number(number),
+        });
+    }
+    let Some(raw) = value.as_str() else {
         bail!(
-            "{field_name} must be a number or point value, got: {}",
+            "{field_name} must be a multiple or length value, got: {}",
             display_value(value)
         )
     };
+    let cleaned = raw.trim().to_lowercase();
+    let named = match cleaned.as_str() {
+        "single" | "1" => Some(1.0),
+        "one-half" | "onehalf" | "1.5" => Some(1.5),
+        "double" | "2" => Some(2.0),
+        _ => None,
+    };
+    if let Some(number) = named {
+        return Ok(LineSpacing {
+            amount: LineSpacingAmount::Multiple(number),
+            display: compact_number(number),
+        });
+    }
+    if let Some(captures) = lines_pattern().captures(&cleaned) {
+        let number: f64 = captures[1].parse()?;
+        if number <= 0.0 {
+            bail!("{field_name} must be greater than 0")
+        }
+        return Ok(LineSpacing {
+            amount: LineSpacingAmount::Multiple(number),
+            display: compact_number(number),
+        });
+    }
+    if explicit_length_pattern().is_match(&cleaned) {
+        let length = parse_length(&Value::String(cleaned), field_name)?;
+        if length.0 <= 0 {
+            bail!("{field_name} must be greater than 0")
+        }
+        return Ok(LineSpacing {
+            amount: LineSpacingAmount::Points(length),
+            display: format!("{}pt", compact_number(length.pt())),
+        });
+    }
+    let number = parse_number(&Value::String(cleaned), field_name)?;
     if number <= 0.0 {
         bail!("{field_name} must be greater than 0")
     }
     Ok(LineSpacing {
-        amount: if kind == "points" {
-            LineSpacingAmount::Points(LayoutLength::from_unit(number, "pt"))
-        } else {
-            LineSpacingAmount::Multiple(number)
-        },
-        display: format!(
-            "{}{}",
-            compact_number(number),
-            if kind == "points" { "pt" } else { "" }
-        ),
+        amount: LineSpacingAmount::Multiple(number),
+        display: compact_number(number),
     })
 }
 
@@ -550,10 +642,14 @@ pub fn normalize_paragraph_style_settings(
             .and_then(|mapping| mapping.get(key))
             .filter(|value| !value.is_null())
         {
-            normalized.insert(
-                format!("{key}_indent"),
-                json!(parse_length(value, &format!("{prefix}.indentation.{key}"))?.0),
-            );
+            match parse_indent(value, &format!("{prefix}.indentation.{key}"))? {
+                IndentValue::Length(length) => {
+                    normalized.insert(format!("{key}_indent"), json!(length.0));
+                }
+                IndentValue::Chars(chars) => {
+                    normalized.insert(format!("{key}_indent_chars"), json!(chars));
+                }
+            }
             normalized.insert(format!("{key}_indent_display"), json!(display_value(value)));
         }
     }
@@ -582,13 +678,14 @@ pub fn normalize_paragraph_style_settings(
             .and_then(|mapping| mapping.get(side))
             .filter(|value| !value.is_null())
         {
-            normalized.insert(
-                format!("space_{side}_pt"),
-                json!(parse_points(
-                    value,
-                    &format!("{prefix}.paragraphSpacing.{side}")
-                )?),
-            );
+            match parse_paragraph_spacing(value, &format!("{prefix}.paragraphSpacing.{side}"))? {
+                ParagraphSpacingValue::Length(length) => {
+                    normalized.insert(format!("space_{side}_pt"), json!(length.pt()));
+                }
+                ParagraphSpacingValue::Lines(lines) => {
+                    normalized.insert(format!("space_{side}_lines"), json!(lines));
+                }
+            }
         }
     }
     Ok(normalized)
@@ -642,6 +739,35 @@ mod tests {
         assert_eq!(result["line_spacing"], json!(228600));
         assert_eq!(result["font_family"]["chinese"], json!("宋体"));
         assert_eq!(result["alignment"], json!("center"));
+        Ok(())
+    }
+
+    /// Support line-based spacing, physical cm/mm/in lengths, and character side indents.
+    #[test]
+    fn normalize_lines_cm_and_char_units() -> Result<()> {
+        let raw = json!({
+            "lineSpacing": "0.7cm",
+            "indentation": {"left": "2ch", "right": "1.5字符"},
+            "paragraphSpacing": {"before": "0.8 lines", "after": "0.5cm"},
+        });
+        let result =
+            normalize_paragraph_style_settings(raw.as_object().unwrap(), "docxStyle.标题 1")?;
+        assert_eq!(result["line_spacing"], json!(LayoutLength::from_unit(0.7, "cm").0));
+        assert_eq!(result["left_indent_chars"], json!(2.0));
+        assert_eq!(result["right_indent_chars"], json!(1.5));
+        assert_eq!(result["space_before_lines"], json!(0.8));
+        assert!(result.get("space_before_pt").is_none());
+        assert!((result["space_after_pt"].as_f64().unwrap() - 14.1732).abs() < 0.01);
+
+        let zh = json!({
+            "lineSpacing": "1.25行",
+            "paragraphSpacing": {"before": "0.5行", "after": "6mm"},
+        });
+        let zh_res =
+            normalize_paragraph_style_settings(zh.as_object().unwrap(), "docxStyle.标题 2")?;
+        assert_eq!(zh_res["line_spacing"], json!(1.25));
+        assert_eq!(zh_res["space_before_lines"], json!(0.5));
+        assert!((zh_res["space_after_pt"].as_f64().unwrap() - 17.0078).abs() < 0.01);
         Ok(())
     }
 
