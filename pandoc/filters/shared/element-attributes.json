@@ -82,11 +82,20 @@
     }
   },
   "emptySpan": {
-    "description": "DOCX 原生插入指令；使用空 Span []{t=\"类型\"}，类型与属性名区分大小写，其他输出格式移除此指令",
+    "description": "空 Span 指令 []{t=\"类型\"}；类型与属性名区分大小写。除 t=\"meta\" 在 DOCX、HTML、LaTeX 均生效外，其余为 DOCX 原生插入指令，其他输出格式移除",
     "targets": ["docx"],
     "properties": {},
     "discriminator": "t",
     "variants": {
+      "meta": {
+        "description": "引用稿件 YAML 头部或 style.yml（pandocMetadata）中的元数据变量；支持点分路径与 0 起始数组索引，适用于 DOCX、HTML、LaTeX 及 DOCX 页眉页脚",
+        "targets": ["docx", "html", "latex"],
+        "properties": {
+          "key": {"description": "必填，元数据字段名或点分路径（如 title、project.code、authors.0.name）", "valueType": "string", "suggestions": ["title"]},
+          "default": {"description": "可选，目标元数据缺失或为空时的纯文本回退值；空字符串表示静默省略", "valueType": "string", "suggestions": ["", "Draft"]},
+          "sep": {"description": "可选，当目标元数据为列表时的拼接分隔符，默认 \", \"", "valueType": "string", "suggestions": [", ", "、"]}
+        }
+      },
       "toc": {
         "description": "插入可在 Word 中更新的目录；须单独占据一个段落",
         "properties": {

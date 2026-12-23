@@ -39,6 +39,8 @@ pub struct Variant {
     pub description: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<String>,
     pub properties: BTreeMap<String, Attribute>,
 }
 
@@ -65,8 +67,17 @@ pub fn describe_attributes() -> Result<BTreeMap<String, Element>> {
     let mut elements: BTreeMap<String, Element> = serde_json::from_str(include_str!(
         "../../../pandoc/filters/shared/element-attributes.json"
     ))?;
-    // A fenced directive accepts the same t values and options as a standalone span.
-    let directives = elements["emptySpan"].variants.clone();
+    // A fenced directive supplies non-DOCX fallback Markdown for DOCX-only empty spans.
+    // Cross-format directives (such as t="meta") work directly across targets without a Div wrapper.
+    let directives = elements["emptySpan"]
+        .variants
+        .iter()
+        .filter(|(_, variant)| {
+            variant.targets.is_empty()
+                || (variant.targets.len() == 1 && variant.targets[0] == "docx")
+        })
+        .map(|(name, variant)| (name.clone(), variant.clone()))
+        .collect();
     if let Some(div) = elements.get_mut("div") {
         div.variants = directives;
     }

@@ -107,6 +107,71 @@ style values. Explicit build command-line overrides retain their priority.
 See [`style-configuration.md`](style-configuration.md) for setting values,
 validation rules, and reply precedence.
 
+### Metadata Variables
+
+Use an empty span `[]{t="meta" key="..."}` to insert values from the
+manuscript's YAML header or `style.yml` (`pandocMetadata`) into body text,
+headings, tables, lists, footnotes, other metadata fields, and DOCX
+headers/footers. Unlike DOCX-only native insertions, `t="meta"` expands in
+DOCX, HTML, and LaTeX output.
+
+```markdown
+---
+modelName: "*FastNet*"
+title: '[]{t="meta" key="modelName"}: Adaptive Sampling'
+project:
+  code: P-2026
+authors:
+  - name: Alice Chen
+keywords: [sampling, evaluation, reproducibility]
+summary: |
+  First paragraph.
+
+  Second paragraph.
+papperSettings:
+  docxHeader:
+    content: '**[]{t="meta" key="title"}** · []{t="meta" key="project.code"}'
+---
+
+Study **[]{t="meta" key="title"}** (code: []{t="meta" key="project.code"}),
+by []{t="meta" key="authors.0.name"}.
+
+Keywords: []{t="meta" key="keywords" sep="、"}.
+Subtitle: []{t="meta" key="subtitle" default="Draft"}.
+Optional note: []{t="meta" key="note" default=""}
+
+[]{t="meta" key="summary"}
+```
+
+| Option | Meaning |
+| --- | --- |
+| `key` | Required, nonblank metadata field name or dot-separated path (for example `title`, `project.code`, or `authors.0.name`). |
+| `default` | Optional plain-text fallback used when `key` is missing, null, or out of range; an empty string `""` omits the placeholder silently. |
+| `sep` | Optional plain-text separator used when the resolved value is a YAML list; defaults to `", "`. |
+
+Path segments descend through nested YAML mappings and 0-based YAML lists
+(`authors.0.name` selects the first author's `name`). If the current mapping
+contains an exact key with dots, that exact key matches before dot splitting.
+Formatted Markdown inside metadata values (such as emphasis, inline math, or
+links) and surrounding Markdown styles (such as `**...**` or `custom-style`)
+are preserved. Booleans render as `true` or `false`.
+
+A multi-paragraph or non-paragraph block metadata value (such as a multiline
+YAML `|` field with blank lines) expands into multiple blocks when the span
+occupies its own paragraph; placing a multi-block value inline inside another
+paragraph is an error. A single-paragraph block string unwraps inline cleanly.
+Metadata fields may reference other metadata fields, and circular references
+fail the build.
+
+The span must be empty (`[]{t="meta" ...}`); fenced Div wrappers (`::: {t="meta"}`)
+are not accepted. Missing keys without `default`, unknown options, direct
+references to mappings or lists of mappings, non-integer list indices, and
+references to `papperSettings` fail the build with an explanation. To include
+a leading space in `sep` or `default`, use a character reference such as
+`sep="&#32;/&#32;"`. When used inside DOCX headers or footers (`docxHeader`,
+`docxFooter`, or `sectionBreak` stories), header/footer restrictions on
+footnotes and citations still apply to the expanded value.
+
 ### DOCX Footer Page Numbers
 
 Define footer text and dynamic page numbers in `papperSettings.docxFooter` when
@@ -475,7 +540,9 @@ Formatting below.
 ## DOCX Native Insertions
 
 Use an empty span `[]{t="..."}` to insert a Word feature in DOCX. HTML and
-LaTeX display nothing for an empty span. To supply alternative content for
+LaTeX display nothing for an empty span (except `[]{t="meta" key="..."}`, which
+expands across DOCX, HTML, and LaTeX; see
+[Metadata Variables](#metadata-variables)). To supply alternative content for
 other formats, put the same attributes on a fenced Div in the manuscript body.
 The Div acts like a standalone directive in DOCX. Type and option names are
 case-sensitive. Unknown types, unknown options, nonempty directive spans and

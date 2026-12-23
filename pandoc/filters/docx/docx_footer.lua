@@ -6,6 +6,7 @@
 
 local directory = pandoc.path.directory(PANDOC_SCRIPT_FILE)
 local resource = dofile(pandoc.path.join {directory, '../shared/filter_resources.lua'})
+local meta_resolver = dofile(pandoc.path.join {directory, '../shared/meta_resolver.lua'})
 local fields = dofile(pandoc.path.join {directory, 'docx_fields.lua'})
 
 local setting = "docxFooter"
@@ -40,7 +41,8 @@ local function append_content(doc, kind, style)
   -- Multiline strings become block Markdown and may contain real lists or tables.
   local parsed = pandoc.read('---\nfooter: ' .. pandoc.json.encode(content) .. '\n---\n', 'markdown')
   local value = parsed.meta.footer
-  local blocks = pandoc.utils.type(value) == 'Inlines' and {pandoc.Para(value)} or value
+  local blocks = pandoc.utils.type(value) == 'Inlines' and {pandoc.Para(value)} or value or {}
+  blocks = meta_resolver.expand_blocks(blocks, doc.meta)
   local footer = pandoc.Pandoc(blocks):walk({
     Span = function(span)
       local result = fields.span(span, setting)

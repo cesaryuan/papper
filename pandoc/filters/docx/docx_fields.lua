@@ -6,6 +6,7 @@
 local fields = {}
 local directory = pandoc.path.directory(PANDOC_SCRIPT_FILE)
 local attributes = dofile(pandoc.path.join {directory, '../shared/element_attributes.lua'})
+local meta_resolver = dofile(pandoc.path.join {directory, '../shared/meta_resolver.lua'})
 local catalog = attributes.load(pandoc.path.join {directory, '../shared/element-attributes.json'})
 fields.page_formats = attributes.page_formats(catalog)
 local formats = {
@@ -95,12 +96,13 @@ function fields.span(span, setting)
 end
 
 --- Parse single-line page stories as inlines and multiline stories as block Markdown
-function fields.story(content)
+function fields.story(content, meta)
   -- A closing fenced Div needs its final newline inside Pandoc's metadata reader.
   if content:find('\n', 1, true) and not content:match('\n$') then content = content .. '\n' end
   local parsed = pandoc.read('---\nfooter: ' .. pandoc.json.encode(content) .. '\n---\n', 'markdown')
   local value = parsed.meta.footer
   local blocks = pandoc.utils.type(value) == 'Inlines' and {pandoc.Para(value)} or value or {}
+  blocks = meta_resolver.expand_blocks(blocks, meta)
   return pandoc.Pandoc(blocks):walk({
     Span = function(span)
       local result = fields.span(span)

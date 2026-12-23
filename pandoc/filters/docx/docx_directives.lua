@@ -22,6 +22,7 @@ local stories = pandoc.Blocks {}
 local lists = {}
 local labels = {}
 local native_lists = false
+local document_meta = nil
 local caption_styles = {F = 'Image Caption', S = 'Papper Subfigure Caption', T = 'Table Caption'}
 
 --- Select caption sources through their existing main or English paragraph styles
@@ -136,7 +137,7 @@ local function section(span)
       if attrs[key] ~= nil then
         local boundary = 'SECTION_' .. section_count .. '_' .. key:upper()
         stories:insert(marker('PMT_DOCX_' .. boundary .. '_BEGIN'))
-        stories:extend(fields.story(attrs[key]))
+        stories:extend(fields.story(attrs[key], document_meta))
         stories:insert(marker('PMT_DOCX_' .. boundary .. '_END'))
         record[key] = true
       end
@@ -197,6 +198,7 @@ end
 function Pandoc(doc)
   if FORMAT ~= 'docx' then return nil end
   section_count, stories, lists = 0, pandoc.Blocks {}, {}
+  document_meta = doc.meta
   labels = {F = helpers.sequence_name(doc.meta.figureTitle, 'Figure'),
     T = helpers.sequence_name(doc.meta.tableTitle, 'Table')}
   local native = (request_environment['PMT_DOCX_NATIVE_CROSSREFS'] or 'false'):lower()

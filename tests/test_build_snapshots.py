@@ -31,6 +31,7 @@ CASES = {
         ROOT / "tests" / "snapshot_cases" / "bilingual_captions", "bilingual_captions.md",
     ),
     "metadata": (ROOT / "tests" / "snapshot_cases" / "metadata", "metadata.md"),
+    "meta_variables": (CASE_ROOT / "meta_variables", "meta_variables.md"),
     "style": (ROOT / "tests" / "snapshot_cases" / "style", "style.md"),
     "papper_settings": (
         ROOT / "tests" / "snapshot_cases" / "papper_settings", "papper_settings.md",

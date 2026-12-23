@@ -213,9 +213,19 @@ chain and document defaults. This avoids freezing cached run formatting or
 duplicating settings that the selected reference already supplies.
 
 `shared/directive_fallbacks.lua` resolves manuscript Divs carrying `t` before
-cross-references and citations. DOCX gets a standalone empty directive span,
-so fallback headings and citations cannot affect numbering. Other writers
-receive the enclosed blocks.
+cross-references and citations, skipping cross-format `t="meta"` Divs. DOCX gets
+a standalone empty directive span, so fallback headings and citations cannot
+affect numbering. Other writers receive the enclosed blocks.
+
+`shared/meta_variables.lua` runs immediately after `shared/directive_fallbacks.lua`
+in DOCX, HTML, and LaTeX defaults (and is retained by reply defaults), delegating
+to `shared/meta_resolver.lua`. It expands `[]{t="meta" key="..." default="..." sep="..."}`
+across body blocks and metadata fields before crossref, citeproc, and
+`author_info.lua`, excluding `papperSettings` / `papper-settings` and tracking
+active keys to reject cycles. `docx_footer.lua` and `docx_fields.lua` (`fields.story`,
+used by `docx_directives.lua`) call `meta_resolver.expand_blocks` against `doc.meta`
+before validating Word fields, notes, and citations in page stories. `element_attributes.rs`
+omits cross-format variants from `div.variants` when exporting `elementAttributes`.
 
 `docx_directives.lua` runs before global story rendering, after manuscript
 numbering, and before final image handling. `docx_fields.lua` shares PAGE/DATE

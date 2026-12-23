@@ -28,12 +28,18 @@ def test_exported_directive_choices_render_through_the_public_cli(tmp_path: Path
         [str(rust_executable), "config", "describe", "--format", "json"],
         cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", check=True, timeout=15,
     )
-    element = json.loads(exported.stdout)["elementAttributes"]["emptySpan"]
+    exported_json = json.loads(exported.stdout)
+    element = exported_json["elementAttributes"]["emptySpan"]
+    assert "meta" not in exported_json["elementAttributes"]["div"]["variants"]
     directives = []
     page_fields = 0
     for kind, variant in element["variants"].items():
         for spelling in [kind, *variant.get("aliases", [])]:
-            required = ' instruction="PAGE"' if kind == "field" else (' target="sec:intro"' if kind == "pageRef" else "")
+            required = (
+                ' instruction="PAGE"' if kind == "field"
+                else (' target="sec:intro"' if kind == "pageRef"
+                else (' key="title"' if kind == "meta" else ""))
+            )
             directives.append(f'[]{{t="{spelling}"{required}}}')
             page_fields += kind == "pageNum"
         for key, field in variant["properties"].items():
@@ -43,6 +49,8 @@ def test_exported_directive_choices_render_through_the_public_cli(tmp_path: Path
                     attributes.setdefault("instruction", "PAGE")
                 if kind == "pageRef":
                     attributes.setdefault("target", "sec:intro")
+                if kind == "meta":
+                    attributes.setdefault("key", "title")
                 # Alignment is meaningful only alongside an independent story.
                 if kind == "sectionBreak" and key in {"headerAlignment", "footerAlignment"}:
                     attributes[key.removesuffix("Alignment")] = "Story"
@@ -51,7 +59,7 @@ def test_exported_directive_choices_render_through_the_public_cli(tmp_path: Path
                 page_fields += kind == "pageNum"
     source = tmp_path / "choices.md"
     source.write_text(
-        "---\npapperSettings:\n  mathtype: false\n---\n\n# Intro {#sec:intro}\n\n" + "\n\n".join(directives),
+        "---\ntitle: Choices\npapperSettings:\n  mathtype: false\n---\n\n# Intro {#sec:intro}\n\n" + "\n\n".join(directives),
         encoding="utf-8",
     )
     output = tmp_path / "choices.docx"
@@ -63,7 +71,9 @@ def test_exported_directive_choices_render_through_the_public_cli(tmp_path: Path
     assert any(" TOC " in instruction for instruction in instructions)
     assert any(' DATE \\@ "yyyy年M月d日" ' in instruction for instruction in instructions)
     today = date.today()
-    assert f"{today.year}年{today.month}月{today.day}日" in "".join(document.element.itertext())
+    body_text = "".join(document.element.itertext())
+    assert f"{today.year}年{today.month}月{today.day}日" in body_text
+    assert "Choices" in body_text
 
 
 def build_insertions(executable: Path, source: Path, output: Path, *, postprocess: bool = True, target: str = "docx", reference: Path | None = None) -> subprocess.CompletedProcess:

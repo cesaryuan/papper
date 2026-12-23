@@ -309,7 +309,9 @@ rewritten by the build.
 ## Pandoc Metadata and Numbering
 
 Use `pandocMetadata` for caption labels, reference prefixes and links, section
-and item numbering, subfigure layouts, and CSL citation settings.
+and item numbering, subfigure layouts, CSL citation settings, and shared custom
+metadata fields referenced via `[]{t="meta" key="..."}` (see
+[Metadata Variables](manuscript-syntax.md#metadata-variables)).
 
 For example:
 
@@ -650,6 +652,10 @@ Custom fields also work in header/footer content, for example
 The optional `result` is the initial display until Word updates the field;
 see [Custom Word Fields](manuscript-syntax.md#custom-word-fields) for quoting,
 supported locations, and update behavior.
+Metadata variable spans (`[]{t="meta" key="..."}`) also work in `docxHeader.content`,
+`docxFooter.content`, and section-specific stories to insert manuscript YAML or
+`pandocMetadata` values; see
+[Metadata Variables](manuscript-syntax.md#metadata-variables).
 Global `docxHeader`/`docxFooter` content applies before section-specific
 `[]{t="sectionBreak" ...}` options. A supplied section story overrides that
 global story and is inherited by subsequent sections unless overridden again.
