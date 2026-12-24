@@ -3,77 +3,77 @@
   "language": "zh",
   "domain": "土木工程与力学中文博士论文及核心期刊（哈工大土木博论 + pre-2023 土木顶刊）",
   "calibration_corpus": {
-    "human_docs": 29,
-    "human_units": 468657,
+    "human_docs": 5,
+    "human_units": 224151,
     "paired_triplets": 8,
     "models_tested": [
       "gpt-6.3-astra",
       "gemini-4-carbon-medium",
       "gemini-4-neon-medium"
     ],
-    "notes": "基于 5 篇哈工大土木博士论文（20.6 万字）+ 24 篇 pre-2023 中文土木硕博/核心期刊（共 46.9 万字）统一 Markdown 口径标定，并以 8 组 GPT-6.3/Gemini Carbon 及 Gemini Neon 配对复测校准。"
+    "notes": "Refreshed natively via `papper audit calibrate` on 5 HIT civil PhD theses (224,151 chars) with upper-tail cross-check against 29 pre-2023 Chinese civil theses/journals (527,988 chars); paired triggers validated on GPT-6.3-Astra (8), Gemini Carbon (8), and Gemini Neon (2)."
   },
   "bidirectional_bounds": {
     "mean_sent_zh": {
-      "p10": 35.9,
-      "p50": 42.35,
-      "p90": 65.0,
+      "p10": 39.795,
+      "p50": 41.465,
+      "p90": 77.092,
       "low_diag": "GPT 电报体碎短句（偏低缺学术复句层次）",
       "high_diag": "Gemini 超长复合句墙（Carbon 78.8 字 d=+0.84；Neon 85.5 字 d=+1.00）"
     },
     "sent_len_cv": {
-      "p10": 0.48,
-      "p50": 0.55,
-      "p90": 0.79,
+      "p10": 0.608,
+      "p50": 0.62,
+      "p90": 0.642,
       "low_diag": "跨模型句长节律扁平化（GPT d=-0.97，Carbon d=-0.69，Neon d=-0.50）",
       "high_diag": null
     },
     "short_sent_le25_ratio": {
-      "p10": 0.08,
-      "p50": 0.24,
-      "p90": 0.35,
+      "p10": 0.195,
+      "p50": 0.277,
+      "p90": 0.29,
       "low_diag": "Gemini 短句近零（Carbon/Neon 仅 1%，d=-0.83 至 -1.00）",
       "high_diag": "短句堆砌缺乏学术复句（如电报体草稿可达 49%-55%）"
     },
     "long_sent_ge45_ratio": {
-      "p10": 0.27,
-      "p50": 0.40,
-      "p90": 0.68,
+      "p10": 0.328,
+      "p50": 0.353,
+      "p90": 0.672,
       "low_diag": "缺乏条件-机理-结论多层次长复句",
       "high_diag": "Gemini 超长句占比过高（Carbon/Neon 达 82%-85%，d=+0.97 至 +1.00）"
     },
     "commas_per_sent": {
-      "p10": 1.17,
-      "p50": 1.54,
-      "p90": 2.45,
+      "p10": 1.227,
+      "p50": 1.521,
+      "p90": 3.24,
       "low_diag": "单层断句、缺分句论证层次",
       "high_diag": "单句塞入过多分句导致阅读过载（Neon 2.65，Carbon 2.51）"
     },
     "connector_per_1k": {
-      "p10": 3.17,
-      "p50": 5.50,
-      "p90": 7.50,
+      "p10": 4.317,
+      "p50": 5.516,
+      "p90": 5.58,
       "low_diag": "跨模型逻辑粘合偏弱（GPT d=-0.50，Carbon d=-0.44）",
       "high_diag": null
     },
     "semicolon_per_1k": {
-      "p10": 0.40,
-      "p50": 1.50,
-      "p90": 3.50,
+      "p10": 2.81,
+      "p50": 3.74,
+      "p90": 5.558,
       "low_diag": "GPT 几乎不用分号（d=-0.88）",
       "high_diag": "Gemini 分号过密（Carbon 4.57 d=+0.69；Neon 3.91 d=+1.00）"
     },
     "plain_anchor_per_1k": {
-      "p10": 0.44,
-      "p50": 2.53,
-      "p90": 4.48,
+      "p10": 2.415,
+      "p50": 3.913,
+      "p90": 5.41,
       "low_diag": "跨模型丢失朴实中文学术锚词（可以/为了/一般，GPT与Gemini均 d=-1.00）",
       "high_diag": null
     },
     "zh_mtld": {
-      "p10": 91.41,
-      "p50": 128.40,
-      "p90": 166.09,
+      "p10": 75.145,
+      "p50": 86.883,
+      "p90": 123.954,
       "low_diag": null,
       "high_diag": "用词过度花哨/不敢重复术语（Gemini Carbon 224.3 d=+0.72）"
     }
@@ -81,14 +81,14 @@
   "upper_bound_rules": {
     "fan_an_per_1k": {
       "tier": "A",
-      "p90": 0.05,
+      "p90": 0.044,
       "trigger": 0.15,
       "model_bias": "翻案腔（并非/不是……而是……），土木论文极少使用"
     },
     "prompt_colon_per_1k": {
       "tier": "A",
-      "p90": 0.12,
-      "trigger": 0.20,
+      "p90": 0.106,
+      "trigger": 0.2,
       "model_bias": "提示语结论冒号"
     },
     "hype_strict_per_1k": {
@@ -99,7 +99,7 @@
     },
     "colloq_per_1k": {
       "tier": "A",
-      "p90": 0.10,
+      "p90": 0.054,
       "trigger": 0.15,
       "model_bias": "口语与代码调试白话词（手头/开关/去掉/放回/读法等）"
     },
@@ -111,32 +111,32 @@
     },
     "trans_topic_per_1k": {
       "tier": "B",
-      "p90": 0.48,
-      "trigger": 0.50,
+      "p90": 0.594,
+      "trigger": 0.653,
       "model_bias": "Gemini Carbon (+0.69)、Neon (+1.00)、GPT (+0.30) 与 2023+ 博论漂移 (+0.48) 一致偏高"
     },
     "em_dash_per_1k": {
       "tier": "F",
-      "p90": 0.21,
-      "trigger": 0.40,
+      "p90": 0.314,
+      "trigger": 0.4,
       "model_bias": "中文土木论文破折号极少（P50=0）"
     },
     "gpt_register_per_1k": {
       "tier": "F",
-      "p90": 1.86,
-      "trigger": 2.20,
+      "p90": 1.971,
+      "trigger": 2.2,
       "model_bias": "GPT-6.3 中文公文/推演词群（因而/依据/选取/考察，d=+1.00）"
     },
     "gemini_register_per_1k": {
       "tier": "F",
-      "p90": 1.04,
-      "trigger": 1.50,
+      "p90": 0.984,
+      "trigger": 1.5,
       "model_bias": "Gemini 中文拔高词群（涵盖/开展/依托/具备/架构，d=+1.00）"
     },
     "iso2_per_100p": {
       "tier": "C",
-      "p90": 15.9,
-      "trigger": 16.5,
+      "p90": 19.345,
+      "trigger": 21.279,
       "model_bias": "按哈工大博论多工况上限（P90=15.9）设定，防误报"
     }
   },

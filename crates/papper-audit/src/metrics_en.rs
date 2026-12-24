@@ -189,7 +189,11 @@ pub fn evaluate_en(
         Regex::new(r"(?i)\([^)]*\b(?:19|20)\d{2}\b[^)]*\)|\b(?:Fig\.|Figure|Table|Eq\.|Section)\s*\d+(?:\.\d+)*")
             .expect("valid num strip regex")
     });
-    let em_dash_re = EM_DASH_RE.get_or_init(|| Regex::new(r"—|\s–\s|--").expect("valid em dash regex"));
+    // Match genuine prose em-dashes (`—`, word-surrounded ` – `, or `--`), avoiding numeric ranges
+    // like `250 – 300` and table placeholder dashes `– –`.
+    let em_dash_re = EM_DASH_RE.get_or_init(|| {
+        Regex::new(r"—|[A-Za-z]\s+–\s+[A-Za-z]|[A-Za-z]\s*--\s*[A-Za-z]").expect("valid em dash regex")
+    });
     let colon_re = COLON_RE.get_or_init(|| Regex::new(r"[A-Za-z\)\]]\s*:").expect("valid colon regex"));
     // Match sentence- or clause-initial `Specifically,` rather than mid-clause `specifically designed`.
     let spec_opener_re = SPEC_OPENER_RE
