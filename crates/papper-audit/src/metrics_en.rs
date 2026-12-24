@@ -3,7 +3,7 @@
 use crate::clean::{CleanedDocument, HeadingItem, ProseParagraph, SectionKind};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::OnceLock;
 
 /// One line-located rule hit in a manuscript.
@@ -44,7 +44,14 @@ const EN_BROAD_EXTRA: &[&str] = &[
     "robust", "paradigm", "landscape", "utilize", "utilizing",
 ];
 
-/// Split an English academic paragraph into sentences while protecting abbreviations and decimals.
+/// High-frequency AI preposition cluster discovered via bottom-up paired scanning.
+const EN_AI_PREPS: &[&str] = &["across", "alongside", "within"];
+
+/// Engineering-jargon AI habit rare in pre-2023 civil papers.
+const EN_WORKFLOW_WORDS: &[&str] = &["workflow", "workflows"];
+
+/// Split an English academic paragraph into sentences while protecting abbreviations/decimals
+/// and retaining short declarative sentences (>= 2 words) so telegraph prose is never erased.
 pub fn split_sentences_en(para: &str) -> Vec<String> {
     static ABBR_RE: OnceLock<Regex> = OnceLock::new();
     static DEC_RE: OnceLock<Regex> = OnceLock::new();
@@ -56,8 +63,8 @@ pub fn split_sentences_en(para: &str) -> Vec<String> {
             .expect("valid abbr regex")
     });
     let dec = DEC_RE.get_or_init(|| Regex::new(r"(\d)\.(\d)").expect("valid decimal regex"));
-    let splitter = SPLIT_RE.get_or_init(|| Regex::new(r"[.!?]+\s+").expect("valid splitter"));
-    let word_re = WORD_RE.get_or_init(|| Regex::new(r"[A-Za-z]{2,}").expect("valid word regex"));
+    let splitter = SPLIT_RE.get_or_init(|| Regex::new(r#"[.!?]+["'\)\]]*\s+"#).expect("valid splitter"));
+    let word_re = WORD_RE.get_or_init(|| Regex::new(r"[A-Za-z]+(?:-[A-Za-z]+)?").expect("valid word regex"));
 
     let protected = abbr.replace_all(para, "${1}<DOT>");
     let protected = dec.replace_all(&protected, "${1}<DEC>${2}");
@@ -65,16 +72,17 @@ pub fn split_sentences_en(para: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut start = 0usize;
     for m in splitter.find_iter(&protected) {
-        // Only split when the next token begins with an uppercase letter, digit, or citation bracket.
         let rest = &protected[m.end()..];
-        let starts_sentence = rest.chars().next().is_some_and(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, '(' | '['));
+        let starts_sentence = rest.chars().next().is_some_and(|c| {
+            c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, '(' | '[' | '"' | '\'' | '“')
+        });
         if starts_sentence {
-            let seg = protected[start..m.start() + 1]
+            let seg = protected[start..m.end()]
                 .replace("<DOT>", ".")
                 .replace("<DEC>", ".")
                 .trim()
                 .to_owned();
-            if word_re.find_iter(&seg).count() >= 5 {
+            if word_re.find_iter(&seg).count() >= 2 {
                 out.push(seg);
             }
             start = m.end();
@@ -85,7 +93,7 @@ pub fn split_sentences_en(para: &str) -> Vec<String> {
         .replace("<DEC>", ".")
         .trim()
         .to_owned();
-    if word_re.find_iter(&tail).count() >= 5 {
+    if word_re.find_iter(&tail).count() >= 2 {
         out.push(tail);
     }
     out
@@ -93,19 +101,12 @@ pub fn split_sentences_en(para: &str) -> Vec<String> {
 
 /// Compute a coarse syntactic signature for an English sentence to detect mechanical template runs.
 pub fn sentence_sig_en(sent: &str) -> String {
-    static CITE_RE: OnceLock<Regex> = OnceLock::new();
     static TOK_RE: OnceLock<Regex> = OnceLock::new();
     static WORD_RE: OnceLock<Regex> = OnceLock::new();
 
-    let cleaned = CITE_RE
-        .get_or_init(|| {
-            Regex::new(r"\[@[^\]]+\]|\[\d+(?:[,\-–]\s*\d+)*\]|\([A-Z][A-Za-z\s,&.\-]+?\d{4}[a-z]?\)")
-                .expect("valid cite regex")
-        })
-        .replace_all(sent, "CITE");
     let tokens: Vec<&str> = TOK_RE
         .get_or_init(|| Regex::new(r"[A-Za-z]+|[,;:]").expect("valid token regex"))
-        .find_iter(&cleaned)
+        .find_iter(sent)
         .map(|m| m.as_str())
         .collect();
     if tokens.is_empty() {
@@ -115,20 +116,19 @@ pub fn sentence_sig_en(sent: &str) -> String {
     let slot0 = match first.as_str() {
         "the" | "this" | "these" | "in" | "for" | "to" | "however" | "moreover"
         | "furthermore" | "additionally" | "similarly" | "finally" | "although" | "while"
-        | "when" | "if" | "as" | "fig" | "table" | "cite" => first.as_str(),
+        | "when" | "if" | "as" | "fig" | "table" => first.as_str(),
         _ => "SUBJ",
     };
     let commas = sent.bytes().filter(|&b| b == b',').count().min(3);
     let wc = WORD_RE
-        .get_or_init(|| Regex::new(r"[A-Za-z]{2,}").expect("valid word regex"))
-        .find_iter(&cleaned)
+        .get_or_init(|| Regex::new(r"[A-Za-z]+(?:-[A-Za-z]+)?").expect("valid word regex"))
+        .find_iter(sent)
         .count();
     let lbin = if wc <= 14 { "S" } else if wc <= 26 { "M" } else { "L" };
-    let has_cite_head = tokens.iter().take(6).any(|&t| t == "CITE");
-    format!("{slot0}|c{commas}|{lbin}|{}", if has_cite_head { "H" } else { "N" })
+    format!("{slot0}|c{commas}|{lbin}")
 }
 
-/// Evaluate English metrics and collect line-located hits across the given paragraphs.
+/// Evaluate English metrics and collect line-located hits across the given paragraphs and headings.
 pub fn evaluate_en(
     paragraphs: &[ProseParagraph],
     headings: &[HeadingItem],
@@ -146,7 +146,8 @@ pub fn evaluate_en(
     static NUM_STRIP_RE: OnceLock<Regex> = OnceLock::new();
     static EM_DASH_RE: OnceLock<Regex> = OnceLock::new();
     static COLON_RE: OnceLock<Regex> = OnceLock::new();
-    static SPEC_RE: OnceLock<Regex> = OnceLock::new();
+    static SPEC_OPENER_RE: OnceLock<Regex> = OnceLock::new();
+    static FIRST_PERSON_RE: OnceLock<Regex> = OnceLock::new();
 
     let word_re = WORD_RE.get_or_init(|| Regex::new(r"[A-Za-z]+(?:-[A-Za-z]+)?").expect("valid word regex"));
     let part_tail_re = PART_TAIL_RE.get_or_init(|| {
@@ -173,8 +174,11 @@ pub fn evaluate_en(
         Regex::new(r"(?i)\b(?:may|might|could|suggests?|indicates?|appears?|approximately|generally|typically|assuming|assumption|presumably|relatively|roughly|tend(?:s|ed)? to)\b")
             .expect("valid hedge regex")
     });
+    // Match `be + [adverb] + past participle`, including short irregulars (used, made, done, shown,
+    // known, given, taken, found, built, held, kept, sent, left, seen, drawn, bound) while avoiding
+    // `-nt` adjectives like `different`, `important`, `significant`, `consistent`.
     let passive_re = PASSIVE_RE.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:is|are|was|were|be|been|being)\s+(?:\w+ly\s+)?[a-z]{3,}(?:ed|en|wn|lt|pt|nt)\b")
+        Regex::new(r"(?i)\b(?:is|are|was|were|be|been|being)\s+(?:\w+ly\s+)?(?:[a-z]{2,}ed|[a-z]{3,}en|made|done|shown|known|given|taken|found|built|held|kept|sent|left|seen|drawn|bound|chosen|written|driven|broken|spoken|tested)\b")
             .expect("valid passive regex")
     });
     let grand_re = GRAND_RE.get_or_init(|| {
@@ -182,20 +186,45 @@ pub fn evaluate_en(
             .expect("valid grandiose regex")
     });
     let num_strip_re = NUM_STRIP_RE.get_or_init(|| {
-        Regex::new(r"(?i)\[@[^\]]+\]|@\w+:\w+|\[\d+(?:[,\-–]\s*\d+)*\]|\([^)]*\b(?:19|20)\d{2}\b[^)]*\)|\b(?:Fig\.|Figure|Table|Eq\.|Section)\s*\d+(?:\.\d+)*")
+        Regex::new(r"(?i)\([^)]*\b(?:19|20)\d{2}\b[^)]*\)|\b(?:Fig\.|Figure|Table|Eq\.|Section)\s*\d+(?:\.\d+)*")
             .expect("valid num strip regex")
     });
     let em_dash_re = EM_DASH_RE.get_or_init(|| Regex::new(r"—|\s–\s|--").expect("valid em dash regex"));
     let colon_re = COLON_RE.get_or_init(|| Regex::new(r"[A-Za-z\)\]]\s*:").expect("valid colon regex"));
-    let spec_re = SPEC_RE.get_or_init(|| Regex::new(r"(?i)\bspecifically\b").expect("valid specifically regex"));
+    // Match sentence- or clause-initial `Specifically,` rather than mid-clause `specifically designed`.
+    let spec_opener_re = SPEC_OPENER_RE
+        .get_or_init(|| Regex::new(r"(?i)(?:^|[;,—]\s*)specifically,").expect("valid specifically opener regex"));
+    let first_person_re = FIRST_PERSON_RE
+        .get_or_init(|| Regex::new(r"(?i)\b(?:we|our|us|this study|this paper)\b").expect("valid first person regex"));
 
     let mut sents: Vec<(usize, SectionKind, String)> = Vec::new();
     let mut iso2_hits = 0usize;
     let mut iso3_hits = 0usize;
+    let mut active_paras = 0usize;
     let mut hits = Vec::new();
 
+    // Always inspect headings even if the document has zero prose sentences.
+    let q_headings = headings.iter().filter(|h| h.text.contains('?')).count();
+    if collect_hits {
+        for h in headings.iter().filter(|h| h.text.contains('?')) {
+            hits.push(AuditHit {
+                tier: "A".into(),
+                rule: "question_heading".into(),
+                line: h.line,
+                section: h.section,
+                matched: h.text.clone(),
+                snippet: h.text.clone(),
+                suggestion: "Convert interrogative heading into a concise noun-phrase section title".into(),
+            });
+        }
+    }
+
     for p in paragraphs {
-        let ps = split_sentences_en(&p.text);
+        // Use `lexical_text` so citation keys like `[@workflow2021]` never contaminate lexical counts.
+        let ps = split_sentences_en(&p.lexical_text);
+        if !ps.is_empty() {
+            active_paras += 1;
+        }
         let sigs: Vec<String> = ps.iter().map(|s| sentence_sig_en(s)).collect();
         for i in 0..sigs.len().saturating_sub(1) {
             if !sigs[i].is_empty() && sigs[i] == sigs[i + 1] {
@@ -213,7 +242,17 @@ pub fn evaluate_en(
     }
 
     if sents.is_empty() {
-        return (MetricSummary::default(), hits);
+        let mut values = BTreeMap::new();
+        values.insert("q_headings".into(), q_headings as f64);
+        return (
+            MetricSummary {
+                units: 0,
+                sentences: 0,
+                paragraphs: 0,
+                values,
+            },
+            hits,
+        );
     }
 
     let mut total_words = 0usize;
@@ -234,6 +273,10 @@ pub fn evaluate_en(
     let mut semicolon_cnt = 0usize;
     let mut colon_cnt = 0usize;
     let mut specifically_cnt = 0usize;
+    let mut ai_prep_cnt = 0usize;
+    let mut workflow_cnt = 0usize;
+    let mut first_person_cnt = 0usize;
+    let mut all_lower_words: Vec<String> = Vec::new();
 
     for (line, sec, s) in &sents {
         let words: Vec<&str> = word_re.find_iter(s).map(|m| m.as_str()).collect();
@@ -245,6 +288,7 @@ pub fn evaluate_en(
         colon_cnt += colon_re.find_iter(s).count();
         conn_cnt += conn_re.find_iter(s).count();
         hedge_cnt += hedge_re.find_iter(s).count();
+        first_person_cnt += first_person_re.find_iter(s).count();
         if passive_re.is_match(s) {
             passive_sents += 1;
         }
@@ -258,6 +302,7 @@ pub fn evaluate_en(
 
         for w in &words {
             let low = w.to_ascii_lowercase();
+            all_lower_words.push(low.clone());
             if EN_STRICT_EXCESS.contains(&low.as_str()) {
                 strict_excess_cnt += 1;
                 broad_excess_cnt += 1;
@@ -269,11 +314,39 @@ pub fn evaluate_en(
                         section: *sec,
                         matched: (*w).to_owned(),
                         snippet: truncate_snippet(s, 140),
-                        suggestion: "Replace inflated AI vocabulary with plain civil/mechanics terminology".into(),
+                        suggestion: "Replace inflated vocabulary with plain engineering terminology".into(),
                     });
                 }
             } else if EN_BROAD_EXTRA.contains(&low.as_str()) {
                 broad_excess_cnt += 1;
+            }
+            if EN_AI_PREPS.contains(&low.as_str()) {
+                ai_prep_cnt += 1;
+                if collect_hits {
+                    hits.push(AuditHit {
+                        tier: "F".into(),
+                        rule: "ai_preposition_overuse".into(),
+                        line: *line,
+                        section: *sec,
+                        matched: (*w).to_owned(),
+                        snippet: truncate_snippet(s, 140),
+                        suggestion: "Preposition fingerprint (across/alongside/within); trim only when density exceeds profile trigger".into(),
+                    });
+                }
+            }
+            if EN_WORKFLOW_WORDS.contains(&low.as_str()) {
+                workflow_cnt += 1;
+                if collect_hits {
+                    hits.push(AuditHit {
+                        tier: "F".into(),
+                        rule: "workflow_jargon".into(),
+                        line: *line,
+                        section: *sec,
+                        matched: (*w).to_owned(),
+                        snippet: truncate_snippet(s, 140),
+                        suggestion: "Engineering jargon fingerprint; prefer 'procedure', 'method', or 'algorithm' when density exceeds trigger".into(),
+                    });
+                }
             }
         }
 
@@ -302,7 +375,7 @@ pub fn evaluate_en(
                     section: *sec,
                     matched: m.as_str().to_owned(),
                     snippet: truncate_snippet(s, 140),
-                    suggestion: "Replace empty elevation with the concrete engineering scope or quantitative finding".into(),
+                    suggestion: "Replace empty elevation with concrete engineering scope or quantitative finding".into(),
                 });
             }
         }
@@ -332,7 +405,7 @@ pub fn evaluate_en(
                     section: *sec,
                     matched: m.as_str().to_owned(),
                     snippet: truncate_snippet(s, 140),
-                    suggestion: "Gemini fingerprint (+0.60); keep only when contrasting concrete baseline alternatives".into(),
+                    suggestion: "Contrastive framing fingerprint; keep only when contrasting concrete baseline alternatives".into(),
                 });
             }
         }
@@ -347,12 +420,12 @@ pub fn evaluate_en(
                     section: *sec,
                     matched: m.as_str().to_owned(),
                     snippet: truncate_snippet(s, 140),
-                    suggestion: "Gemini fingerprint (+0.94, 10x human); replace decorative em-dash with comma, parentheses, or full clause".into(),
+                    suggestion: "Em-dash fingerprint; replace decorative em-dash with comma, parentheses, or full clause".into(),
                 });
             }
         }
 
-        for m in spec_re.find_iter(s) {
+        for m in spec_opener_re.find_iter(s) {
             specifically_cnt += 1;
             if collect_hits {
                 hits.push(AuditHit {
@@ -360,34 +433,16 @@ pub fn evaluate_en(
                     rule: "specifically_fingerprint".into(),
                     line: *line,
                     section: *sec,
-                    matched: m.as_str().to_owned(),
+                    matched: m.as_str().trim().to_owned(),
                     snippet: truncate_snippet(s, 140),
-                    suggestion: "Gemini fingerprint (19x human); trim redundant 'Specifically,' opener when details follow naturally".into(),
+                    suggestion: "Trim redundant sentence/clause-initial 'Specifically,' opener when details follow naturally".into(),
                 });
             }
         }
     }
 
-    let q_headings = headings
-        .iter()
-        .filter(|h| h.text.contains('?'))
-        .count();
-    if collect_hits {
-        for h in headings.iter().filter(|h| h.text.contains('?')) {
-            hits.push(AuditHit {
-                tier: "A".into(),
-                rule: "question_heading".into(),
-                line: h.line,
-                section: h.section,
-                matched: h.text.clone(),
-                snippet: h.text.clone(),
-                suggestion: "Convert interrogative heading into a concise noun-phrase section title".into(),
-            });
-        }
-    }
-
     let n_sents = sents.len() as f64;
-    let n_paras = paragraphs.len().max(1) as f64;
+    let n_paras = active_paras.max(1) as f64;
     let k = (total_words as f64 / 1000.0).max(1e-6);
     let mean_len = mean(&sent_lens);
     let med_len = median(&sent_lens);
@@ -406,6 +461,12 @@ pub fn evaluate_en(
     values.insert("not_only_per_1k".into(), round3(not_only_cnt as f64 / k));
     values.insert("rather_than_per_1k".into(), round3(rather_than_cnt as f64 / k));
     values.insert("specifically_per_1k".into(), round3(specifically_cnt as f64 / k));
+    values.insert("ai_prep_per_1k".into(), round3(ai_prep_cnt as f64 / k));
+    values.insert("workflow_per_1k".into(), round3(workflow_cnt as f64 / k));
+    values.insert("first_person_per_1k".into(), round3(first_person_cnt as f64 / k));
+    if let Some(mtld) = mtld_tokens(&all_lower_words, 0.72) {
+        values.insert("en_mtld".into(), round3(mtld));
+    }
     values.insert("signpost_per_100s".into(), round3(signpost_cnt as f64 / (n_sents / 100.0)));
     values.insert("connector_per_1k".into(), round3(conn_cnt as f64 / k));
     values.insert("hedge_per_1k".into(), round3(hedge_cnt as f64 / k));
@@ -423,23 +484,28 @@ pub fn evaluate_en(
         MetricSummary {
             units: total_words,
             sentences: sents.len(),
-            paragraphs: paragraphs.len(),
+            paragraphs: active_paras,
             values,
         },
         hits,
     )
 }
 
-/// Evaluate English metrics grouped by academic section bucket.
+/// Evaluate English metrics grouped by academic section bucket (preserving section headings).
 pub fn evaluate_en_sections(doc: &CleanedDocument) -> BTreeMap<String, MetricSummary> {
     let mut by_sec: BTreeMap<SectionKind, Vec<ProseParagraph>> = BTreeMap::new();
     for p in &doc.paragraphs {
         by_sec.entry(p.section).or_default().push(p.clone());
     }
+    let mut h_by_sec: BTreeMap<SectionKind, Vec<HeadingItem>> = BTreeMap::new();
+    for h in &doc.headings {
+        h_by_sec.entry(h.section).or_default().push(h.clone());
+    }
     let mut out = BTreeMap::new();
     for (sec, paras) in by_sec {
         if paras.len() >= 2 {
-            let (summary, _) = evaluate_en(&paras, &[], false);
+            let hs = h_by_sec.get(&sec).map(Vec::as_slice).unwrap_or(&[]);
+            let (summary, _) = evaluate_en(&paras, hs, false);
             if summary.sentences >= 4 {
                 out.insert(sec.as_str().to_owned(), summary);
             }
@@ -484,6 +550,42 @@ pub(crate) fn stdev(vals: &[f64], avg: f64) -> f64 {
 #[inline]
 pub(crate) fn round3(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
+}
+
+/// Bidirectional MTLD (Measure of Textual Lexical Diversity).
+///
+/// Returns `None` on short (< 50 tokens) or degenerate all-unique samples (`factors < 0.25`) so
+/// callers omit the metric instead of emitting bogus `0.0` or `5e7` outliers.
+pub(crate) fn mtld_tokens(tokens: &[String], threshold: f64) -> Option<f64> {
+    if tokens.len() < 50 {
+        return None;
+    }
+    let run = |iter: Box<dyn Iterator<Item = &String> + '_>| -> Option<f64> {
+        let mut factors = 0.0_f64;
+        let mut seen = HashSet::<&str>::new();
+        let mut count = 0usize;
+        for tok in iter {
+            count += 1;
+            seen.insert(tok.as_str());
+            if (seen.len() as f64 / count as f64) <= threshold {
+                factors += 1.0;
+                seen.clear();
+                count = 0;
+            }
+        }
+        if count > 0 {
+            let ttr = seen.len() as f64 / count as f64;
+            factors += (1.0 - ttr) / (1.0 - threshold).max(1e-6);
+        }
+        if factors < 0.25 {
+            None
+        } else {
+            Some(tokens.len() as f64 / factors)
+        }
+    };
+    let fwd = run(Box::new(tokens.iter()))?;
+    let bwd = run(Box::new(tokens.iter().rev()))?;
+    Some(0.5 * (fwd + bwd))
 }
 
 /// Truncate a UTF-8 snippet safely on character boundaries.

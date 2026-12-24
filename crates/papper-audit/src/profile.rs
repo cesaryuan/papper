@@ -1,6 +1,6 @@
 //! Bundled and user-overridable discipline baseline profiles for `papper audit`.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -71,6 +71,20 @@ pub struct ProfileResolution {
     pub reason: String,
 }
 
+/// Parse and normalize an explicit language tag (`zh`/`zh-*` -> `"zh"`, `en`/`en-*` -> `"en"`).
+pub fn parse_language_tag(raw: &str) -> Result<&'static str> {
+    let norm = raw.trim().replace('_', "-").to_ascii_lowercase();
+    if matches!(norm.as_str(), "zh" | "zhcn" | "zh-hans" | "zhhans") || norm.starts_with("zh-") {
+        Ok("zh")
+    } else if matches!(norm.as_str(), "en" | "enus" | "engb") || norm.starts_with("en-") {
+        Ok("en")
+    } else {
+        bail!(
+            "Unsupported audit language `{raw}`. Supported languages: Chinese (`zh`, `zh-CN`, `zh-Hans`) and English (`en`, `en-US`, `en-GB`)."
+        )
+    }
+}
+
 impl AuditProfile {
     /// Load a built-in profile by canonical name or short alias.
     pub fn from_builtin(name: &str) -> Result<Self> {
@@ -81,15 +95,58 @@ impl AuditProfile {
                 "Unknown built-in audit profile: `{other}`. Available: civil-zh-phd, civil-en-journal, or a JSON file path."
             ),
         };
-        serde_json::from_str(raw).with_context(|| format!("Failed to parse built-in profile {name}"))
+        let mut profile: Self = serde_json::from_str(raw)
+            .with_context(|| format!("Failed to parse built-in profile {name}"))?;
+        profile.validate()?;
+        Ok(profile)
     }
 
-    /// Load a profile from a JSON file path on disk.
+    /// Load and validate a profile from a JSON file path on disk.
     pub fn from_path(path: &Path) -> Result<Self> {
         let raw = std::fs::read_to_string(path)
             .with_context(|| format!("Failed to read audit profile {}", path.display()))?;
-        serde_json::from_str(&raw)
-            .with_context(|| format!("Failed to parse audit profile JSON {}", path.display()))
+        let mut profile: Self = serde_json::from_str(&raw)
+            .with_context(|| format!("Failed to parse audit profile JSON {}", path.display()))?;
+        profile
+            .validate()
+            .with_context(|| format!("Invalid audit profile {}", path.display()))?;
+        Ok(profile)
+    }
+
+    /// Validate profile language, quantile ordering, tier names, and non-empty rule sets.
+    pub fn validate(&mut self) -> Result<()> {
+        let norm_lang = parse_language_tag(&self.language)?;
+        self.language = norm_lang.to_owned();
+        ensure!(
+            !self.bidirectional_bounds.is_empty() || !self.upper_bound_rules.is_empty(),
+            "Audit profile `{}` defines neither bidirectional_bounds nor upper_bound_rules.",
+            self.profile_id
+        );
+        for (metric, b) in &self.bidirectional_bounds {
+            ensure!(
+                b.p10.is_finite() && b.p50.is_finite() && b.p90.is_finite(),
+                "Metric `{metric}` has non-finite quantiles."
+            );
+            ensure!(
+                b.p10 <= b.p50 && b.p50 <= b.p90,
+                "Metric `{metric}` quantiles must satisfy p10 <= p50 <= p90 (got {}, {}, {}).",
+                b.p10,
+                b.p50,
+                b.p90
+            );
+        }
+        for (metric, r) in &self.upper_bound_rules {
+            ensure!(
+                r.p90.is_finite() && r.trigger.is_finite() && r.trigger >= 0.0,
+                "Upper rule `{metric}` has invalid p90/trigger."
+            );
+            ensure!(
+                matches!(r.tier.as_str(), "A" | "B" | "C" | "F" | "H" | "X"),
+                "Upper rule `{metric}` has invalid tier `{}` (expected A, B, C, F, H, or X).",
+                r.tier
+            );
+        }
+        Ok(())
     }
 
     /// Resolve a `--profile` argument as either an existing file path or a built-in profile name.

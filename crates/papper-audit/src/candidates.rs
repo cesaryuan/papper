@@ -1,10 +1,12 @@
-//! Extract structured candidates for the 6 closed-label academic semantic criteria.
+//! Extract structured candidates and closed label schemas for the 6 academic semantic criteria.
 
 use crate::clean::{CleanedDocument, SectionKind};
 use crate::metrics_en::split_sentences_en;
 use crate::metrics_zh::split_sentences_zh;
+use anyhow::{Result, bail};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// Candidate bundle written by `papper audit --candidates` for an LLM/agent to label independently.
@@ -14,6 +16,11 @@ pub struct CandidateBundle {
     pub language: String,
     pub profile_id: String,
     pub instructions: String,
+    /// Closed allowed labels per candidate group, embedded directly so agents never have to guess.
+    #[serde(default = "default_allowed_labels")]
+    pub allowed_labels: BTreeMap<String, Vec<String>>,
+    #[serde(default = "default_allowed_confidences")]
+    pub allowed_confidences: Vec<String>,
     pub term_drift: Vec<ParagraphCandidate>,
     pub intro_funnel: Vec<SectionCandidate>,
     pub lit_synthesis: Vec<CitationGroupCandidate>,
@@ -52,11 +59,14 @@ pub struct SectionCandidate {
     pub reason: Option<String>,
 }
 
-/// Consecutive citation-bearing sentences in Intro/Related Work for synthesis vs enumeration check.
+/// Literature synthesis candidate retaining full paragraph context plus cited sentence list.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CitationGroupCandidate {
     pub id: String,
     pub line: usize,
+    /// Full paragraph context so intervening analytical sentences are preserved for review.
+    #[serde(default)]
+    pub paragraph_text: String,
     pub sentences: Vec<String>,
     #[serde(default)]
     pub label: Option<String>,
@@ -81,6 +91,120 @@ pub struct EndingCandidate {
     pub reason: Option<String>,
 }
 
+/// Return the canonical closed label schema for all 6 semantic-layer categories.
+pub fn default_allowed_labels() -> BTreeMap<String, Vec<String>> {
+    let mut map = BTreeMap::new();
+    map.insert(
+        "term_drift".into(),
+        vec![
+            "consistent".into(),
+            "minor_drift_1".into(),
+            "severe_drift_2plus".into(),
+            "uncertain".into(),
+        ],
+    );
+    map.insert(
+        "intro_funnel".into(),
+        vec![
+            "complete_funnel".into(),
+            "weak_gap_or_critique".into(),
+            "missing_contributions".into(),
+            "log_style_opening".into(),
+            "uncertain".into(),
+        ],
+    );
+    map.insert(
+        "lit_synthesis".into(),
+        vec![
+            "analytical_synthesis".into(),
+            "mixed".into(),
+            "enumerative_list".into(),
+            "uncertain".into(),
+        ],
+    );
+    map.insert(
+        "result_mechanism".into(),
+        vec![
+            "has_mechanism".into(),
+            "numbers_only".into(),
+            "uncertain".into(),
+        ],
+    );
+    map.insert(
+        "process_leak".into(),
+        vec![
+            "publication_prose".into(),
+            "minor_process_detail".into(),
+            "dev_log_leak".into(),
+            "uncertain".into(),
+        ],
+    );
+    map.insert(
+        "para_ending".into(),
+        vec![
+            "balanced_scientific".into(),
+            "empty_grandiosity".into(),
+            "excessive_self_sabotage".into(),
+            "uncertain".into(),
+        ],
+    );
+    map
+}
+
+/// Return the canonical allowed confidence levels.
+pub fn default_allowed_confidences() -> Vec<String> {
+    vec!["high".into(), "medium".into(), "low".into()]
+}
+
+impl CandidateBundle {
+    /// Validate that every populated `label` and `confidence` belongs to the closed schema.
+    pub fn validate_labels(&self) -> Result<()> {
+        let allowed = default_allowed_labels();
+        let confs = default_allowed_confidences();
+
+        let check = |cat: &str, id: &str, label: &Option<String>, conf: &Option<String>| -> Result<()> {
+            if let Some(lbl) = label {
+                let valid = allowed.get(cat).map(Vec::as_slice).unwrap_or(&[]);
+                if !valid.iter().any(|v| v == lbl) {
+                    bail!(
+                        "Invalid semantic label `{lbl}` on candidate `{id}` ({cat}). Allowed: {}",
+                        valid.join(", ")
+                    );
+                }
+            }
+            if let Some(c) = conf
+                && !confs.iter().any(|v| v == c)
+            {
+                bail!(
+                    "Invalid confidence `{c}` on candidate `{id}` ({cat}). Allowed: {}",
+                    confs.join(", ")
+                );
+            }
+            Ok(())
+        };
+
+        for c in &self.term_drift {
+            check("term_drift", &c.id, &c.label, &c.confidence)?;
+        }
+        for c in &self.intro_funnel {
+            check("intro_funnel", &c.id, &c.label, &c.confidence)?;
+        }
+        for c in &self.lit_synthesis {
+            check("lit_synthesis", &c.id, &c.label, &c.confidence)?;
+        }
+        for c in &self.result_mechanism {
+            check("result_mechanism", &c.id, &c.label, &c.confidence)?;
+        }
+        for c in &self.process_leak {
+            check("process_leak", &c.id, &c.label, &c.confidence)?;
+        }
+        for c in &self.para_ending {
+            check("para_ending", &c.id, &c.label, &c.confidence)?;
+        }
+        Ok(())
+    }
+}
+
 /// Extract all 6 semantic-layer candidate sets from a cleaned document.
 pub fn extract_candidates(
     source: &str,
@@ -90,14 +214,19 @@ pub fn extract_candidates(
 ) -> CandidateBundle {
     static CITE_RE: OnceLock<Regex> = OnceLock::new();
     static PROCESS_HINT_RE: OnceLock<Regex> = OnceLock::new();
+    static FIG_TBL_NUM_STRIP: OnceLock<Regex> = OnceLock::new();
 
     let cite_re = CITE_RE.get_or_init(|| {
-        Regex::new(r"\[@[^\]]+\]|\[\d+(?:[,\-–]\s*\d+)*\]|\([A-Z][A-Za-z\s,&.\-]+?\d{4}[a-z]?\)")
+        Regex::new(r"\[(?:[^\[\]]*@[^\[\]]+)\]|\[\d+(?:[,\-–]\s*\d+)*\]|\([A-Z][A-Za-z\s,&.\-]+?\d{4}[a-z]?\)")
             .expect("valid cite regex")
     });
     let process_hint_re = PROCESS_HINT_RE.get_or_init(|| {
-        Regex::new(r"(?i)早期开发|验证名单|未达到这一条件|未进入.*测试|仅用于受控|接收壁面冲突|初态|开发组|原定测试|early development|debug|sanity check|pilot split|failed to pass|excluded from test")
+        Regex::new(r"(?i)早期开发|验证名单|未达到这一条件|未进入.*测试|仅用于受控|接收壁面冲突|开发组|原定测试|early development|debug|sanity check|pilot split|failed to pass|excluded from test")
             .expect("valid process hint regex")
+    });
+    let fig_tbl_strip = FIG_TBL_NUM_STRIP.get_or_init(|| {
+        Regex::new(r"(?i)(?:Fig\.|Figure|Table|Eq\.|Section|图|表|式|第)\s*[\d\.]+|\b(?:19|20)\d{2}\b")
+            .expect("valid fig/tbl strip regex")
     });
 
     let mut term_drift = Vec::new();
@@ -138,7 +267,8 @@ pub fn extract_candidates(
             }
             intro_paras.push(p.text.clone());
 
-            // 3. Literature synthesis: paragraphs with >= 2 citation-bearing sentences
+            // 3. Literature synthesis: preserve full paragraph context alongside cited sentences
+            //    so intervening analytical sentences are never stripped before review.
             let cited: Vec<String> = sents
                 .iter()
                 .filter(|s| cite_re.is_match(s))
@@ -148,6 +278,7 @@ pub fn extract_candidates(
                 lit_synthesis.push(CitationGroupCandidate {
                     id: format!("lit_{:03}", lit_synthesis.len() + 1),
                     line: p.line,
+                    paragraph_text: p.text.clone(),
                     sentences: cited,
                     label: None,
                     confidence: None,
@@ -156,20 +287,20 @@ pub fn extract_candidates(
             }
         }
 
-        // 4. Results mechanism jump: results/discussion paragraphs carrying quantitative digits
-        if matches!(p.section, SectionKind::Results | SectionKind::Discussion)
-            && p.text.bytes().any(|b| b.is_ascii_digit())
-            && sents.len() >= 2
-        {
-            result_mechanism.push(ParagraphCandidate {
-                id: format!("mech_{:03}", result_mechanism.len() + 1),
-                line: p.line,
-                section: p.section,
-                text: p.text.clone(),
-                label: None,
-                confidence: None,
-                reason: None,
-            });
+        // 4. Results mechanism jump: strip citations, years, and fig/table IDs before checking digits.
+        if matches!(p.section, SectionKind::Results | SectionKind::Discussion) && sents.len() >= 2 {
+            let quant_text = fig_tbl_strip.replace_all(&p.lexical_text, "");
+            if quant_text.bytes().any(|b| b.is_ascii_digit()) {
+                result_mechanism.push(ParagraphCandidate {
+                    id: format!("mech_{:03}", result_mechanism.len() + 1),
+                    line: p.line,
+                    section: p.section,
+                    text: p.text.clone(),
+                    label: None,
+                    confidence: None,
+                    reason: None,
+                });
+            }
         }
 
         // 5. Internal engineering / QA process log leakage
@@ -187,7 +318,7 @@ pub fn extract_candidates(
             });
         }
 
-        // 6. Paragraph ending distortion (empty elevation vs excessive defensive self-sabotage)
+        // 6. Paragraph ending distortion
         if let Some(last) = sents.last() {
             para_ending.push(EndingCandidate {
                 id: format!("end_{:03}", para_ending.len() + 1),
@@ -219,7 +350,9 @@ pub fn extract_candidates(
         source: source.to_owned(),
         language: language.to_owned(),
         profile_id: profile_id.to_owned(),
-        instructions: "Judge each item independently using the closed label sets documented in `papper guide audit semantic-layer`. Do not invent custom labels; fill `label`, `confidence` (high/medium/low), and a brief `reason`.".into(),
+        instructions: "Judge each item independently using ONLY the closed labels listed in `allowed_labels` and `allowed_confidences` (see `papper guide audit --full` for full definitions).".into(),
+        allowed_labels: default_allowed_labels(),
+        allowed_confidences: default_allowed_confidences(),
         term_drift,
         intro_funnel,
         lit_synthesis,

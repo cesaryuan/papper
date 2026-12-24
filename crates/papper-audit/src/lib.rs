@@ -3,6 +3,7 @@
 pub mod calibrate;
 pub mod candidates;
 pub mod clean;
+pub mod discover;
 pub mod metrics_en;
 pub mod metrics_zh;
 pub mod profile;
@@ -12,13 +13,16 @@ use crate::candidates::{CandidateBundle, extract_candidates};
 use crate::clean::{CleanedDocument, detect_language_from_prose, load_and_clean_file};
 use crate::metrics_en::{AuditHit, MetricSummary, evaluate_en, evaluate_en_sections};
 use crate::metrics_zh::{evaluate_zh, evaluate_zh_sections};
-use crate::profile::{AuditProfile, ProfileResolution};
+use crate::profile::{AuditProfile, ProfileResolution, parse_language_tag};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 
 /// Diagnostic status of one distributional metric against its `[P10, P50, P90]` reference band.
+///
+/// `status` always reports the objective statistical position (`below_p10`, `within`, `above_p90`),
+/// while `actionable` symmetrically indicates whether the active profile marks that tail for action.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BandFinding {
     pub metric: String,
@@ -27,6 +31,8 @@ pub struct BandFinding {
     pub p50: f64,
     pub p90: f64,
     pub status: String,
+    #[serde(default)]
+    pub actionable: bool,
     pub diagnosis: Option<String>,
 }
 
@@ -48,6 +54,8 @@ pub struct AuditReport {
     pub source: String,
     pub profile: ProfileResolution,
     pub domain: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub included_files: Vec<PathBuf>,
     pub overall: MetricSummary,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sections: BTreeMap<String, MetricSummary>,
@@ -69,37 +77,34 @@ pub struct AuditOptions {
 
 /// Resolve the active `AuditProfile` via a deterministic 5-level priority chain:
 /// 1. Explicit `--profile` (file path or built-in name)
-/// 2. Explicit `--lang` CLI flag
+/// 2. Explicit `--lang` CLI flag (validated; rejects unknown language tags)
 /// 3. Project-local `audit-profile.json` next to the manuscript or in `project_root`
 /// 4. Explicit YAML `lang:` header, falling back to `style.yml` `pandocMetadata.lang`
-/// 5. Automatic CJK-vs-Latin script-ratio detection on the cleaned manuscript prose
+/// 5. Automatic CJK-vs-Latin script-ratio detection on cleaned prose
 pub fn resolve_profile(
     doc: &CleanedDocument,
     manuscript_path: Option<&Path>,
     project_root: Option<&Path>,
     options: &AuditOptions,
 ) -> Result<(AuditProfile, ProfileResolution)> {
-    // 1. Explicit --profile
     if let Some(sel) = options.profile.as_deref() {
         return AuditProfile::load_selector(sel);
     }
 
-    // 2. Explicit --lang
     if let Some(lang_flag) = options.lang_override.as_deref() {
-        let is_zh = is_zh_tag(lang_flag);
-        let name = if is_zh { "civil-zh-phd" } else { "civil-en-journal" };
+        let lang = parse_language_tag(lang_flag)?;
+        let name = if lang == "zh" { "civil-zh-phd" } else { "civil-en-journal" };
         let profile = AuditProfile::from_builtin(name)?;
         return Ok((
             profile,
             ProfileResolution {
                 profile_id: name.into(),
-                language: if is_zh { "zh" } else { "en" }.into(),
+                language: lang.into(),
                 reason: format!("explicit --lang ({lang_flag})"),
             },
         ));
     }
 
-    // 3. Project-local `audit-profile.json`
     let mut local_candidates = Vec::new();
     if let Some(mp) = manuscript_path
         && let Some(parent) = mp.parent()
@@ -124,37 +129,36 @@ pub fn resolve_profile(
         }
     }
 
-    // 4a. Manuscript YAML header `lang:`
-    if let Some(yaml_lang) = doc.yaml_lang.as_deref() {
-        let is_zh = is_zh_tag(yaml_lang);
-        let name = if is_zh { "civil-zh-phd" } else { "civil-en-journal" };
+    if let Some(yaml_lang) = doc.yaml_lang.as_deref()
+        && let Ok(lang) = parse_language_tag(yaml_lang)
+    {
+        let name = if lang == "zh" { "civil-zh-phd" } else { "civil-en-journal" };
         let profile = AuditProfile::from_builtin(name)?;
         return Ok((
             profile,
             ProfileResolution {
                 profile_id: name.into(),
-                language: if is_zh { "zh" } else { "en" }.into(),
+                language: lang.into(),
                 reason: format!("manuscript YAML lang ({yaml_lang})"),
             },
         ));
     }
 
-    // 4b. Style YAML `pandocMetadata.lang`
-    if let Some(style_lang) = options.style_lang.as_deref() {
-        let is_zh = is_zh_tag(style_lang);
-        let name = if is_zh { "civil-zh-phd" } else { "civil-en-journal" };
+    if let Some(style_lang) = options.style_lang.as_deref()
+        && let Ok(lang) = parse_language_tag(style_lang)
+    {
+        let name = if lang == "zh" { "civil-zh-phd" } else { "civil-en-journal" };
         let profile = AuditProfile::from_builtin(name)?;
         return Ok((
             profile,
             ProfileResolution {
                 profile_id: name.into(),
-                language: if is_zh { "zh" } else { "en" }.into(),
+                language: lang.into(),
                 reason: format!("style.yml lang ({style_lang})"),
             },
         ));
     }
 
-    // 5. Automatic script-ratio detection on cleaned prose (zero configuration fallback)
     let (lang, cjk_ratio) = detect_language_from_prose(doc);
     let name = if lang == "zh" {
         "civil-zh-phd"
@@ -238,12 +242,13 @@ fn run_audit_on_doc(
         let Some(&val) = overall.values.get(metric) else {
             continue;
         };
-        let (status, diagnosis) = if val < bound.p10 {
-            ("below_p10".to_owned(), bound.low_diag.clone())
-        } else if val > bound.p90 && bound.high_diag.is_some() {
-            ("above_p90".to_owned(), bound.high_diag.clone())
+        // Symmetrically separate objective statistical position from profile actionability.
+        let (status, actionable, diagnosis) = if val < bound.p10 {
+            ("below_p10".to_owned(), bound.low_diag.is_some(), bound.low_diag.clone())
+        } else if val > bound.p90 {
+            ("above_p90".to_owned(), bound.high_diag.is_some(), bound.high_diag.clone())
         } else {
-            ("ok".to_owned(), None)
+            ("within".to_owned(), false, None)
         };
         band_findings.push(BandFinding {
             metric: metric.clone(),
@@ -252,6 +257,7 @@ fn run_audit_on_doc(
             p50: bound.p50,
             p90: bound.p90,
             status,
+            actionable,
             diagnosis,
         });
     }
@@ -276,6 +282,7 @@ fn run_audit_on_doc(
         source: source.to_owned(),
         profile: resolution,
         domain: profile.domain.clone(),
+        included_files: doc.included_files.clone(),
         overall,
         sections,
         band_findings,
@@ -290,7 +297,7 @@ pub fn format_text_report(report: &AuditReport, max_hits_per_rule: usize) -> Str
     let mut out = String::new();
     let unit_label = if report.profile.language == "zh" { "chars" } else { "words" };
     out.push_str(&format!(
-        "Papper Audit Report (detect-only)\nSource:  {}\nProfile: {} [{}]\nDomain:  {}\nCorpus:  {} {}, {} sentences, {} paragraphs\n\n",
+        "Papper Audit Report (detect-only)\nSource:  {}\nProfile: {} [{}]\nDomain:  {}\nCorpus:  {} {}, {} sentences, {} paragraphs\n",
         report.source,
         report.profile.profile_id,
         report.profile.reason,
@@ -300,12 +307,21 @@ pub fn format_text_report(report: &AuditReport, max_hits_per_rule: usize) -> Str
         report.overall.sentences,
         report.overall.paragraphs,
     ));
+    if !report.included_files.is_empty() {
+        out.push_str(&format!(
+            "Includes: {} file(s) expanded (line numbers refer to expanded prose blocks)\n",
+            report.included_files.len()
+        ));
+    }
+    out.push('\n');
 
     out.push_str("[1] Bidirectional Academic Register & Rhythm ([P10, P50, P90])\n");
     for f in &report.band_findings {
-        let mark = match f.status.as_str() {
-            "below_p10" => "LOW ",
-            "above_p90" => "HIGH",
+        let mark = match (f.status.as_str(), f.actionable) {
+            ("below_p10", true) => "LOW ",
+            ("above_p90", true) => "HIGH",
+            ("below_p10", false) => "info",
+            ("above_p90", false) => "info",
             _ => "OK  ",
         };
         out.push_str(&format!(
@@ -319,8 +335,14 @@ pub fn format_text_report(report: &AuditReport, max_hits_per_rule: usize) -> Str
     }
 
     out.push_str("\n[2] Upper-Bound & Model-Fingerprint Signals\n");
+    let mut exceeded_rules = HashSet::new();
     for u in &report.upper_findings {
-        let mark = if u.exceeded { "ALERT" } else { "OK   " };
+        let mark = if u.exceeded {
+            exceeded_rules.insert(u.metric.as_str());
+            "ALERT"
+        } else {
+            "OK   "
+        };
         out.push_str(&format!(
             "  [{}:{}] {:22} = {:6.2}  (human P90={:.2}, trigger>={:.2})",
             u.tier, mark, u.metric, u.value, u.p90, u.trigger
@@ -352,7 +374,6 @@ pub fn format_text_report(report: &AuditReport, max_hits_per_rule: usize) -> Str
         }
     }
 
-    // Group localized hits by (tier, rule)
     let mut grouped: BTreeMap<(String, String), Vec<&AuditHit>> = BTreeMap::new();
     for h in &report.hits {
         grouped
@@ -361,12 +382,19 @@ pub fn format_text_report(report: &AuditReport, max_hits_per_rule: usize) -> Str
             .push(h);
     }
     if !grouped.is_empty() {
-        out.push_str("\n[4] Localized Hits\n");
+        out.push_str("\n[4] Localized Hits (line = paragraph start line)\n");
         let limit = if max_hits_per_rule == 0 { usize::MAX } else { max_hits_per_rule };
         for ((tier, rule), items) in grouped {
             let first = items[0];
+            // Clearly annotate F-tier hits whose document density is still below trigger so agents
+            // do not delete isolated normal occurrences (e.g., a single `within`).
+            let trigger_note = if tier == "F" && !f_rule_exceeded(&rule, &exceeded_rules) {
+                " [below trigger; keep unless redundant]"
+            } else {
+                ""
+            };
             out.push_str(&format!(
-                "  [{tier}] {rule}: {} hit(s) — {}\n",
+                "  [{tier}] {rule}: {} hit(s){trigger_note} — {}\n",
                 items.len(),
                 first.suggestion
             ));
@@ -397,8 +425,17 @@ pub fn format_text_report(report: &AuditReport, max_hits_per_rule: usize) -> Str
     out
 }
 
-/// Check whether a BCP-47 / Pandoc language tag denotes Chinese.
-fn is_zh_tag(raw: &str) -> bool {
-    let norm = raw.trim().replace('_', "-").to_ascii_lowercase();
-    matches!(norm.as_str(), "zh" | "zhcn" | "zh-hans" | "zhhans") || norm.starts_with("zh-")
+/// Map localized F-tier rule names to their corresponding profile upper-bound metric key.
+fn f_rule_exceeded(rule: &str, exceeded_metrics: &HashSet<&str>) -> bool {
+    let metric = match rule {
+        "em_dash_fingerprint" => "em_dash_per_1k",
+        "specifically_fingerprint" => "specifically_per_1k",
+        "rather_than_fingerprint" => "rather_than_per_1k",
+        "ai_preposition_overuse" => "ai_prep_per_1k",
+        "workflow_jargon" => "workflow_per_1k",
+        "gpt_register_lex" => "gpt_register_per_1k",
+        "gemini_register_lex" => "gemini_register_per_1k",
+        _ => return true,
+    };
+    exceeded_metrics.contains(metric)
 }

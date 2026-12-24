@@ -62,6 +62,20 @@
       "p90": 3.50,
       "low_diag": "GPT 几乎不用分号（d=-0.88）",
       "high_diag": "Gemini 分号过密（Carbon 4.57 d=+0.69；Neon 3.91 d=+1.00）"
+    },
+    "plain_anchor_per_1k": {
+      "p10": 0.44,
+      "p50": 2.53,
+      "p90": 4.48,
+      "low_diag": "跨模型丢失朴实中文学术锚词（可以/为了/一般，GPT与Gemini均 d=-1.00）",
+      "high_diag": null
+    },
+    "zh_mtld": {
+      "p10": 91.41,
+      "p50": 128.40,
+      "p90": 166.09,
+      "low_diag": null,
+      "high_diag": "用词过度花哨/不敢重复术语（Gemini Carbon 224.3 d=+0.72）"
     }
   },
   "upper_bound_rules": {
@@ -106,6 +120,18 @@
       "p90": 0.21,
       "trigger": 0.40,
       "model_bias": "中文土木论文破折号极少（P50=0）"
+    },
+    "gpt_register_per_1k": {
+      "tier": "F",
+      "p90": 1.86,
+      "trigger": 2.20,
+      "model_bias": "GPT-6.3 中文公文/推演词群（因而/依据/选取/考察，d=+1.00）"
+    },
+    "gemini_register_per_1k": {
+      "tier": "F",
+      "p90": 1.04,
+      "trigger": 1.50,
+      "model_bias": "Gemini 中文拔高词群（涵盖/开展/依托/具备/架构，d=+1.00）"
     },
     "iso2_per_100p": {
       "tier": "C",

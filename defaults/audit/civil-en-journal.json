@@ -69,6 +69,20 @@
       "p90": 4.50,
       "low_diag": "Overconfident/under-hedged claims (Carbon d=-0.74, Neon d=-0.59)",
       "high_diag": null
+    },
+    "first_person_per_1k": {
+      "p10": 0.31,
+      "p50": 1.58,
+      "p90": 5.74,
+      "low_diag": "All tested models drop natural authorial framing (we/this study; d=-0.60 to -0.73)",
+      "high_diag": null
+    },
+    "en_mtld": {
+      "p10": 42.34,
+      "p50": 56.53,
+      "p90": 77.12,
+      "low_diag": null,
+      "high_diag": "Excessive lexical diversity / synonym cycling (Carbon 119.4 d=+0.98; Neon 95.9 d=+0.84)"
     }
   },
   "upper_bound_rules": {
@@ -107,6 +121,18 @@
       "p90": 0.37,
       "trigger": 0.45,
       "model_bias": "Gemini Carbon (+0.60) and Neon (+0.29)"
+    },
+    "ai_prep_per_1k": {
+      "tier": "F",
+      "p90": 0.83,
+      "trigger": 2.0,
+      "model_bias": "Bottom-up cross-model spike on across/alongside/within (GPT +0.94; Carbon/Neon +1.00)"
+    },
+    "workflow_per_1k": {
+      "tier": "F",
+      "p90": 0.14,
+      "trigger": 0.40,
+      "model_bias": "Gemini engineering jargon (Carbon +0.70, Neon +0.86)"
     },
     "q_headings": {
       "tier": "A",

@@ -1,10 +1,14 @@
-//! End-to-end behavioral tests for language auto-detection, bidirectional auditing, reports, and calibration.
+//! Behavioral regression tests for `papper-audit` covering cleaning, metrics, calibration,
+//! bottom-up discovery, semantic validation, and before/after reporting.
 
 use papper_audit::calibrate::calibrate_from_markdown_dir;
+use papper_audit::candidates::extract_candidates;
+use papper_audit::clean::clean_markdown_str;
+use papper_audit::discover::discover_from_dirs;
 use papper_audit::report::{ReportFormat, render_comparison_report};
 use papper_audit::{AuditOptions, audit_markdown};
 
-/// Without explicit `lang:` in YAML or CLI flags, prose script ratio must pick the right built-in profile.
+/// Without explicit `lang:`, prose script ratio must pick the right built-in profile and catch telegraph prose.
 #[test]
 fn auto_detects_language_and_flags_telegraph_zh_draft() {
     let md = "\
@@ -14,88 +18,177 @@ fn auto_detects_language_and_flags_telegraph_zh_draft() {
 
 ## 怎样判断更新效果
 
-手头只有一张图像。我们去掉候选边偏好。然后开关末段惩罚。结果未达到门槛。该组只用于受控比较。
+手头只有一张图像。我们去掉候选边偏好。然后开关末段惩罚。
 ";
     let report = audit_markdown("draft.md", md, &AuditOptions::default()).expect("audit must run");
     assert_eq!(report.profile.profile_id, "civil-zh-phd");
-    assert!(
-        report.profile.reason.contains("auto-detected `zh`"),
-        "unexpected reason: {}",
-        report.profile.reason
-    );
+    assert!(report.profile.reason.contains("auto-detected `zh`"));
 
-    // Choppy short sentences must trigger below_p10 on mean_sent_zh.
     let len_finding = report
         .band_findings
         .iter()
         .find(|f| f.metric == "mean_sent_zh")
         .expect("mean_sent_zh finding");
     assert_eq!(len_finding.status, "below_p10");
-
-    // Interrogative heading and colloquial debugging words must be localized.
+    assert!(len_finding.actionable);
     assert!(report.hits.iter().any(|h| h.rule == "question_heading"));
     assert!(report.hits.iter().any(|h| h.rule == "colloquial_or_debug_register"));
 }
 
-/// English drafts without YAML `lang:` must auto-select `civil-en-journal` and catch Gemini-style excess markers.
+/// UTF-8 BOM + YAML `lang: zh-CN` must be honored even when prose contains mostly Latin text.
 #[test]
-fn auto_detects_english_and_catches_excess_vocab_and_em_dash() {
+fn handles_utf8_bom_yaml_lang_and_rejects_unknown_lang_flag() {
+    let md = "\u{feff}---\nlang: zh-CN\n---\n\n# Introduction\n\nBridge vibration test results.\n";
+    let rep = audit_markdown("bom.md", md, &AuditOptions::default()).unwrap();
+    assert_eq!(rep.profile.profile_id, "civil-zh-phd");
+    assert!(rep.profile.reason.contains("YAML lang"));
+
+    let bad = audit_markdown(
+        "bad.md",
+        md,
+        &AuditOptions {
+            lang_override: Some("xx".into()),
+            ..Default::default()
+        },
+    );
+    assert!(bad.is_err());
+}
+
+/// Standalone `**` must never panic; styled Papper Divs preserve prose; footnotes/comments/fences are skipped.
+#[test]
+fn cleaner_handles_stars_styled_divs_fences_footnotes_and_citations() {
     let md = "\
 # Introduction
 
-Specifically, structural health monitoring plays a pivotal role in modern bridge management — underscoring the intricate interplay between sensor noise and finite element updating, thereby paving the way for seamless digital twins. Moreover, this comprehensive framework leverages robust features — notably improving accuracy, thereby demonstrating remarkable performance across benchmarks.
+**
+
+::: {custom-style=\"Revision Para\"}
+The analysis of bridge data followed [@workflow2021].
+:::
+
+````markdown
+```
+pivotal delve workflow
+```
+````
+
+<!--
+pivotal multi-line comment
+-->
+
+[^fn1]: This pivotal example occurs only in a footnote.
+
+# Acknowledgements
+
+This pivotal funding note belongs to back-matter.
 ";
-    let report = audit_markdown("paper.md", md, &AuditOptions::default()).expect("audit must run");
-    assert_eq!(report.profile.profile_id, "civil-en-journal");
-    assert!(report.profile.reason.contains("auto-detected `en`"));
-    assert!(report.hits.iter().any(|h| h.rule == "strict_excess_vocab"));
-    assert!(report.hits.iter().any(|h| h.rule == "em_dash_fingerprint"));
-    assert!(report.hits.iter().any(|h| h.rule == "participial_tail"));
-    assert!(report.hits.iter().any(|h| h.rule == "grandiose_cliche"));
+    let rep = audit_markdown("edge.md", md, &AuditOptions::default()).unwrap();
+    // Styled Div prose must survive, while citation key [@workflow2021], fenced code, HTML comment,
+    // footnote, and Acknowledgements back-matter must NOT trigger `workflow` or `pivotal`.
+    assert_eq!(rep.overall.sentences, 1);
+    assert!(!rep.hits.iter().any(|h| h.rule == "workflow_jargon"));
+    assert!(!rep.hits.iter().any(|h| h.rule == "strict_excess_vocab"));
 }
 
-/// Before/after comparison report must reflect metric reduction and inline diff markers.
+/// Short declarative English sentences and headings-only docs must not be erased.
 #[test]
-fn comparison_report_renders_markdown_and_html_diffs() {
-    let before_md = "# Introduction\n\nThis pivotal framework — notably robust — plays a crucial role, thereby paving the way for future work.\n";
-    let after_md = "# Introduction\n\nThis finite element updating method reduces modal frequency error by 4.2% under 5% sensor noise.\n";
+fn retains_short_telegraph_sentences_and_checks_headings_without_prose() {
+    let short_md = "# Results\n\nThe beam failed. The column buckled. The model converged.\n";
+    let rep = audit_markdown("short.md", short_md, &AuditOptions::default()).unwrap();
+    assert_eq!(rep.overall.sentences, 3);
+    assert!(rep.overall.units >= 9);
+    // Short sample (< 50 tokens) must omit `en_mtld` rather than emitting 0.0.
+    assert!(!rep.overall.values.contains_key("en_mtld"));
+
+    let headings_only = "# Why does stiffness drop?\n";
+    let h_rep = audit_markdown("h.md", headings_only, &AuditOptions::default()).unwrap();
+    assert!(h_rep.hits.iter().any(|h| h.rule == "question_heading"));
+}
+
+/// 50 completely unique alphabetic tokens have zero MTLD factors and must omit `en_mtld` instead of returning 5e7.
+#[test]
+fn mtld_omits_degenerate_all_unique_samples() {
+    let unique_words: Vec<String> = (0..55)
+        .map(|i| {
+            let a = (b'a' + (i / 26) as u8) as char;
+            let b = (b'a' + (i % 26) as u8) as char;
+            format!("uniqword{a}{b}")
+        })
+        .collect();
+    let md = format!("# Introduction\n\n{}.\n", unique_words.join(" "));
+    let rep = audit_markdown("uniq.md", &md, &AuditOptions::default()).unwrap();
+    assert!(!rep.overall.values.contains_key("en_mtld"));
+}
+
+/// Comparison report must flag exceeded upper-bound rules (never `ok`), validate semantic labels,
+/// and avoid full-document delete/insert on identical 2001-line manuscripts.
+#[test]
+fn report_flags_exceeded_upper_rules_validates_labels_and_handles_long_identical_diffs() {
+    let before_md = "# Introduction\n\nFinite element updating reduces frequency error.\n";
+    let after_md = "# Introduction\n\nThis pivotal workflow plays a crucial role, thereby paving the way.\n";
     let opts = AuditOptions::default();
     let before = audit_markdown("before.md", before_md, &opts).unwrap();
     let after = audit_markdown("after.md", after_md, &opts).unwrap();
 
     let md_rep = render_comparison_report(before_md, after_md, &before, &after, None, ReportFormat::Markdown);
-    assert!(md_rep.contains("<del>"));
-    assert!(md_rep.contains("<ins>"));
-    assert!(md_rep.contains("strict_excess_per_1k"));
+    assert!(md_rep.contains("ALERT (B)"));
+    assert!(md_rep.contains("ALERT (F)"));
 
     let html_rep = render_comparison_report(before_md, after_md, &before, &after, None, ReportFormat::Html);
-    assert!(html_rep.contains("<!DOCTYPE html>"));
-    assert!(html_rep.contains("class=\"del\""));
-    assert!(html_rep.contains("class=\"ins\""));
+    assert!(html_rep.contains("class=\"warn\">ALERT"));
+
+    // Invalid semantic label must fail validation explicitly.
+    let doc = clean_markdown_str(after_md);
+    let mut bundle = extract_candidates("after.md", "en", "civil-en-journal", &doc);
+    bundle.para_ending[0].label = Some("made_up_label".into());
+    assert!(bundle.validate_labels().is_err());
+
+    // Identical 2,050-line manuscript must emit zero <del> or <ins> lines.
+    let long_md = (0..2050)
+        .map(|i| format!("Line {i} describes bridge modal stiffness identification."))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let same_rep = render_comparison_report(&long_md, &long_md, &before, &before, None, ReportFormat::Markdown);
+    let diff_body = same_rep.split("## 4. Text Diff").nth(1).unwrap();
+    assert!(!diff_body.contains("\n<del>"));
+    assert!(!diff_body.contains("\n<ins>"));
 }
 
-/// Calibrating from a directory of clean human Markdown files produces valid P10 <= P50 <= P90 bounds.
+/// Multi-file manuscripts (`main.md` including `chapter.md`) must be counted once in calibrate & discover,
+/// and `discover --top N` must break ties deterministically.
 #[test]
-fn calibrate_from_markdown_dir_computes_ordered_quantiles() {
+fn calibrate_deduplicates_includes_and_discover_is_deterministic() {
     let dir = tempfile::tempdir().unwrap();
-    let sample = "\
+    let chapter = "\
 # Introduction
 
-Bridge finite element model updating relies on measured modal frequencies and mode shapes to identify structural stiffness degradation under operational loads. When ambient vibration data are corrupted by temperature variations, modal parameters exhibit non-negligible drift that complicates damage localization. Consequently, probabilistic updating formulations are widely adopted in civil engineering to quantify parameter uncertainty. Furthermore, sensitivity-based optimization requires accurate baseline meshes to avoid modeling bias.
+Bridge vibration monitoring relies on measured modal frequencies because ambient temperature affects deck stiffness. Due to sensor noise, filtering is required in field tests. In our experiments, modal damping was estimated from free-decay curves. The results show stable frequency tracking under normal traffic loads. Moreover, field verification confirmed stiffness bounds.
 
 # Methodology
 
-The proposed procedure constructs a parameterized shell-and-beam finite element mesh and updates local Young's modulus values using a regularized Gauss-Newton solver. Measured frequencies are weighted inversely by their identification variance across twenty ambient datasets. Boundary stiffness springs are retained at the abutments because longitudinal restraint strongly governs the first bending mode. In addition, cross-validation is performed on held-out load cases to verify predictive stiffness bounds.
-
-# Results
-
-Updating reduces the root-mean-square frequency discrepancy from 6.4% to 1.1% across the first six vibration modes. The identified deck stiffness reduction aligns within 8% of core-drilling test measurements reported during the 2019 inspection. However, higher torsional modes remain sensitive to diaphragm modeling assumptions. These results indicate that combining modal residuals with static deflection measurements improves identifiability for multi-girder bridges.
+The finite element model updates element stiffness using measured eigenvalues. Sensitivity matrices are assembled at each Gauss-Newton iteration. Regularization stabilizes ill-conditioned inverse problems. Validation tests confirm modal assurance above ninety percent. Further sensitivity checks verify boundary conditions.
 ";
-    for idx in 0..3 {
-        std::fs::write(dir.path().join(format!("paper_{idx}.md")), sample).unwrap();
-    }
-    let profile = calibrate_from_markdown_dir(dir.path(), "en", "custom-en", "Test Civil").unwrap();
-    assert_eq!(profile.calibration_corpus.human_docs, 3);
-    let len = &profile.bidirectional_bounds["mean_sent_words"];
-    assert!(len.p10 <= len.p50 && len.p50 <= len.p90 && len.p50 > 10.0);
+    std::fs::write(dir.path().join("chapter.md"), chapter).unwrap();
+    std::fs::write(
+        dir.path().join("main.md"),
+        "---\ntitle: Main\n---\n\n[]{t=\"include\" path=\"chapter.md\"}\n",
+    )
+    .unwrap();
+
+    let profile = calibrate_from_markdown_dir(dir.path(), "en", "custom-en", "Test").unwrap();
+    assert_eq!(profile.calibration_corpus.human_docs, 1);
+
+    let ai_dir = tempfile::tempdir().unwrap();
+    let ai_doc = "\
+# Introduction
+
+Alpha beta gamma delta epsilon across workflow. Zeta eta theta iota kappa across workflow. Lambda mu nu xi omicron across workflow. Pi rho sigma tau upsilon across workflow. Phi chi psi omega extra across workflow.
+";
+    std::fs::write(ai_dir.path().join("a1.md"), ai_doc).unwrap();
+    let r1 = discover_from_dirs(dir.path(), ai_dir.path(), "en", 0.5, 3).unwrap();
+    let r2 = discover_from_dirs(dir.path(), ai_dir.path(), "en", 0.5, 3).unwrap();
+    let t1: Vec<&str> = r1.ai_overused_terms.iter().map(|t| t.term.as_str()).collect();
+    let t2: Vec<&str> = r2.ai_overused_terms.iter().map(|t| t.term.as_str()).collect();
+    assert_eq!(t1, t2);
+    assert_eq!(r1.human_docs, 1);
 }

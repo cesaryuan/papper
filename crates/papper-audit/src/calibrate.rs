@@ -3,26 +3,22 @@
 use crate::clean::load_and_clean_file;
 use crate::metrics_en::{evaluate_en, round3};
 use crate::metrics_zh::evaluate_zh;
-use crate::profile::{AuditProfile, BandBound, CalibrationMeta, UpperRule};
+use crate::profile::{AuditProfile, BandBound, CalibrationMeta, UpperRule, parse_language_tag};
 use anyhow::{Context, Result, bail};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// Walk `dir` recursively for `.md` files and calibrate an `AuditProfile` for `lang` (`zh` or `en`).
+/// Walk `dir` recursively for root `.md` files (excluding child files already included via
+/// `t="include"` so multi-chapter manuscripts are never double-counted) and calibrate an `AuditProfile`.
 pub fn calibrate_from_markdown_dir(
     dir: &Path,
     lang: &str,
     profile_id: &str,
     domain: &str,
 ) -> Result<AuditProfile> {
-    let normalized_lang = match lang.trim().to_ascii_lowercase().as_str() {
-        "zh" | "zh-cn" | "zh-hans" => "zh",
-        "en" | "en-us" | "en-gb" => "en",
-        other => bail!("Unsupported calibration language `{other}`; use `zh` or `en`."),
-    };
-    let mut files = Vec::new();
-    collect_markdown_files(dir, &mut files)?;
-    if files.is_empty() {
+    let normalized_lang = parse_language_tag(lang)?;
+    let root_docs = load_root_markdown_docs(dir)?;
+    if root_docs.is_empty() {
         bail!("No .md files found under {}", dir.display());
     }
 
@@ -30,9 +26,7 @@ pub fn calibrate_from_markdown_dir(
     let mut used_docs = 0usize;
     let mut total_units = 0usize;
 
-    for path in &files {
-        let doc = load_and_clean_file(path)
-            .with_context(|| format!("Failed to clean {}", path.display()))?;
+    for (_path, doc) in &root_docs {
         let (summary, _) = if normalized_lang == "zh" {
             evaluate_zh(&doc.paragraphs, &doc.headings, false)
         } else {
@@ -50,8 +44,8 @@ pub fn calibrate_from_markdown_dir(
 
     if used_docs == 0 {
         bail!(
-            "Found {} .md files under {}, but none had >= 10 prose sentences.",
-            files.len(),
+            "Found {} root .md file(s) under {}, but none had >= 10 prose sentences.",
+            root_docs.len(),
             dir.display()
         );
     }
@@ -65,6 +59,8 @@ pub fn calibrate_from_markdown_dir(
             "commas_per_sent",
             "connector_per_1k",
             "semicolon_per_1k",
+            "plain_anchor_per_1k",
+            "zh_mtld",
         ]
     } else {
         &[
@@ -76,18 +72,22 @@ pub fn calibrate_from_markdown_dir(
             "passive_sent_ratio",
             "connector_per_1k",
             "hedge_per_1k",
+            "first_person_per_1k",
+            "en_mtld",
         ]
     };
 
     let upper_keys: &[(&str, &str)] = if normalized_lang == "zh" {
         &[
-            ("fan_an_per_1k", "A"),
+            ("fan_an_per_1k", "B"),
             ("prompt_colon_per_1k", "A"),
             ("hype_strict_per_1k", "A"),
             ("colloq_per_1k", "A"),
             ("q_headings", "A"),
             ("trans_topic_per_1k", "B"),
             ("em_dash_per_1k", "F"),
+            ("gpt_register_per_1k", "F"),
+            ("gemini_register_per_1k", "F"),
             ("iso2_per_100p", "C"),
         ]
     } else {
@@ -98,6 +98,8 @@ pub fn calibrate_from_markdown_dir(
             ("em_dash_per_1k", "F"),
             ("specifically_per_1k", "F"),
             ("rather_than_per_1k", "F"),
+            ("ai_prep_per_1k", "F"),
+            ("workflow_per_1k", "F"),
             ("q_headings", "A"),
         ]
     };
@@ -148,12 +150,45 @@ pub fn calibrate_from_markdown_dir(
             human_units: total_units,
             paired_triplets: 0,
             models_tested: Vec::new(),
-            notes: Some(format!("Calibrated from Markdown corpus at {}", dir.display())),
+            notes: Some(format!("Calibrated from root Markdown corpus at {}", dir.display())),
         },
         bidirectional_bounds,
         upper_bound_rules,
         x_protected: Vec::new(),
     })
+}
+
+/// Load every `.md` file under `dir`, then exclude files that are already included by a root
+/// manuscript in the same corpus so multi-file papers are counted exactly once.
+pub(crate) fn load_root_markdown_docs(dir: &Path) -> Result<Vec<(PathBuf, crate::clean::CleanedDocument)>> {
+    let mut files = Vec::new();
+    collect_markdown_files(dir, &mut files)?;
+    let mut loaded = Vec::with_capacity(files.len());
+    let mut included_identities: HashSet<PathBuf> = HashSet::new();
+
+    for path in files {
+        let doc = load_and_clean_file(&path)
+            .with_context(|| format!("Failed to clean {}", path.display()))?;
+        for inc in &doc.included_files {
+            included_identities.insert(canonical_identity(inc));
+        }
+        loaded.push((path, doc));
+    }
+
+    Ok(loaded
+        .into_iter()
+        .filter(|(p, _)| !included_identities.contains(&canonical_identity(p)))
+        .collect())
+}
+
+/// Canonicalize a path for identity deduplication (case-folded on Windows).
+pub(crate) fn canonical_identity(path: &Path) -> PathBuf {
+    let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if cfg!(windows) {
+        PathBuf::from(canon.to_string_lossy().to_ascii_lowercase())
+    } else {
+        canon
+    }
 }
 
 /// Recursively collect `.md` files in deterministic sorted order.

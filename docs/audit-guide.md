@@ -21,9 +21,10 @@ papper audit report before.md after.md \
   --before before.json --after after.json \
   --semantic candidates_labeled.json --out audit-report.md --format md
 
-# List built-in profiles or calibrate a custom profile from clean human Markdown papers
+# List built-in profiles, calibrate a custom profile, or run unpaired exploratory discovery
 papper audit profiles
 papper audit calibrate --lang en --input ./human_md --out ./audit-profile.json
+papper audit discover --lang en --human ./human_md --ai ./ai_md --min-df 0.4 --top 20
 ```
 
 ## Language & Baseline Profile Resolution
@@ -48,7 +49,7 @@ These distributional metrics show whether a draft drifts too short and fragmente
 - **`sent_len_cv`**: Measures sentence-length variation. Below `P10` indicates flat, monotonous rhythm across all tested LLMs.
 - **`long_sent_ge30_ratio` / `long_sent_ge45_ratio`** and **`commas_per_sent`**: Measure multi-clause academic argumentation depth.
 - **`connector_per_1k`**: Measures explicit causal, contrastive, and progressive academic cohesion.
-- **`passive_sent_ratio`** (English) and **`hedge_per_1k`** (English): Track objective engineering voice and cautious scientific scoping.
+- **`passive_sent_ratio`** (English), **`hedge_per_1k`** (English), **`first_person_per_1k`** (English), **`plain_anchor_per_1k`** (Chinese `可以 / 为了 / 一般`), and **`en_mtld` / `zh_mtld`** (lexical diversity to catch synonym cycling): Track authentic human academic register and natural term reuse.
 
 ### Localized & Fingerprint Tiers (`A / B / F / X`)
 
@@ -56,7 +57,7 @@ Localized hits report line numbers, sections, matched text, and concrete rewrite
 
 - **Tier `A` (Mechanical / High-Confidence)**: Empty grandiosity (`paves the way`, `奠定了坚实基础`, `全面揭示`), framing cliches (`不是……而是……`), interrogative section headings, and colloquial debugging words (`开关`, `手头`, `去掉`).
 - **Tier `B` (Structural Rewrite)**: Inflated AI vocabulary (`pivotal`, `underscore`, `notably`, `intricate`, `seamlessly`), trailing participial wrap-ups (`, thereby highlighting...`), and redundant Chinese topic shells (`对于……而言`, `在……方面`).
-- **Tier `F` (Model Fingerprints)**: Features whose direction diverges across models (such as English em-dashes, `specifically` openers, `rather than` framing, and Chinese semicolons). Review each occurrence in context rather than deleting blindly.
+- **Tier `F` (Model Fingerprints)**: Features whose direction or density diverges across models (English em-dashes, `specifically` openers, `rather than`, `across / alongside / within` preposition spikes, `workflow` jargon; Chinese semicolons, GPT `因而 / 依据 / 选取 / 考察` and Gemini `涵盖 / 开展 / 依托 / 具备 / 架构` clusters). Review each occurrence in context rather than deleting blindly.
 - **Tier `X` (Protected Academic Conventions)**: Verified human-paper norms that must never be stripped to "remove AI tone", including English passive voice, semicolons, `however`, `furthermore`, `robust`, Chinese `当……时` condition clauses, standard Chinese dissertation transitions (`综上所述`, `具有重要意义`, `值得注意的是`), and coherent paragraph-to-paragraph logical progression.
 
 ## Semantic Layer
@@ -110,7 +111,7 @@ Checks final sentences of paragraphs and sections for two opposite distortions: 
 Follow a strict detect-first, minimal-edit loop so revisions improve academic register without corrupting equations, numbers, citations, or scientific qualifiers.
 
 1. Run `papper audit manuscript.md --section-breakdown --json -o before.json` and `papper audit manuscript.md --candidates candidates.json`.
-2. Label the candidates independently using the closed label sets in `papper guide audit semantic-layer`.
+2. Label each candidate independently using ONLY the closed labels embedded in `candidates.json` (`allowed_labels` / `allowed_confidences`, also documented in `papper guide audit --full`). Invalid labels are rejected by `papper audit report`.
 3. Present a concise pre-edit report covering bidirectional deviations, actionable `A/B/F` hits with line numbers, semantic findings, and explicit `X`-protected items, then wait for author confirmation.
 4. Apply **minimal edits** with **strict information conservation**: preserve all numbers, units, equations, citations, boundary conditions, and scientific hedges (`may`, `under the assumption`, `可能`, `在……条件下`). Do not alter section hierarchy, tables, figures, or cross-references.
 5. Re-run `papper audit manuscript.md --json -o after.json` and generate a reviewable diff via `papper audit report`.

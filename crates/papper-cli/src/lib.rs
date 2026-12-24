@@ -372,6 +372,8 @@ pub enum AuditCommand {
     Report(AuditReportArgs),
     /// Calibrate a custom baseline profile JSON from a folder of clean human Markdown papers.
     Calibrate(AuditCalibrateArgs),
+    /// Discover unmodeled lexical and metric shifts between human and AI Markdown corpora.
+    Discover(AuditDiscoverArgs),
     /// List bundled baseline profiles and their calibration metadata.
     Profiles,
 }
@@ -425,6 +427,32 @@ pub struct AuditCalibrateArgs {
     /// Optional domain description written into `domain`.
     #[arg(long)]
     pub domain: Option<String>,
+}
+
+/// Arguments for `papper audit discover`.
+#[derive(Debug, Args)]
+pub struct AuditDiscoverArgs {
+    /// Directory containing clean human-authored Markdown papers.
+    #[arg(long)]
+    pub human: PathBuf,
+    /// Directory containing AI-generated Markdown drafts.
+    #[arg(long)]
+    pub ai: PathBuf,
+    /// Corpus language (`zh` or `en`).
+    #[arg(long)]
+    pub lang: String,
+    /// Minimum document-frequency share (0.0-1.0) required to report a term.
+    #[arg(long, default_value_t = 0.4)]
+    pub min_df: f64,
+    /// Maximum number of overused and dropped terms to list.
+    #[arg(long, default_value_t = 20)]
+    pub top: usize,
+    /// Emit machine-readable JSON instead of text tables.
+    #[arg(long)]
+    pub json: bool,
+    /// Optional output path; omit to print to stdout.
+    #[arg(short = 'o', long = "out")]
+    pub out: Option<PathBuf>,
 }
 
 /// Private console-free HTTP child configuration.
