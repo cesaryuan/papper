@@ -206,3 +206,67 @@ Alpha beta gamma delta epsilon across workflow. Zeta eta theta iota kappa across
     assert_eq!(t1, t2);
     assert_eq!(r1.human_docs, 1);
 }
+
+/// Technical-report structure checks must catch Abstract numeric overload, raw case IDs,
+/// data-first Results openers, and zero-citation Discussion (without false-alarming when no Discussion exists).
+#[test]
+fn detects_technical_report_structure_and_extracts_new_semantic_groups() {
+    let md = "\
+---
+title: Test
+lang: zh-CN
+abstract: |
+  在 660 份网格上，520 份和 30 份偏移超过 1 mm，做功扰动由 0.974% 降至 0.472%。在 8 个机位上误差分别为 5.29 和 5.04 mm，残差为 41.65%、123.65% 与 34.37%。在 149 张图像中多 32 张通过检验。
+---
+
+# 引言
+
+桥梁视觉检测技术已经得到广泛关注 [@A2020; @B2021]。传统有限元模型修正主要关注等效刚度参数，而局部几何更新仍需进一步检验 [@C2022]。
+
+# 结果
+
+机位 039 的裂缝最深处为 45.0 mm，局部偏移达到 29.77 mm，表明连接变化会改变沟槽截面形态。
+
+在 48 份网格上，有 40 份偏移超过 1 mm，其中机位 079 的误差集中在沟槽沿线。
+
+表 1 显示，按净体积差选择后裂缝和剥落的扰动分别降至 0.472% 和 0.0128%，且钢板 126 与钢板 154 的结果呈现相同规律。
+
+在 149 张图像中，钢板 126 的第三段长 637.1 mm，钢板 154 的四次弯曲残差均超过 76%。
+
+# 讨论
+
+本研究仅基于单座桥梁的合成观测数据，无法直接外推至真实独立成像条件。局部线弹性试件未包含桥塔转角、隔板、裂面接触和裂纹扩展，文中的做功差异仅反映给定位移下的弹性响应，无法据此估计裂尖强度、疲劳寿命或全桥承载能力。此外，偏移上限仅用于展示取舍关系，实际应用中的允许阈值仍需结合具体构件尺寸与目标力学响应指标综合确定，所有结论均应限定在当前合成试验条件范围之内。同时，受控渲染直接来自目标壳面，消除了图像配准偏差，相关通过率同样不能直接推广到复杂现场巡检图像，标签制备方式本身也会改变部分峰值误差排序。
+";
+    let rep = audit_markdown("report_like.md", md, &AuditOptions::default()).unwrap();
+    assert!(
+        rep.upper_findings
+            .iter()
+            .any(|u| u.metric == "abstract_num_per_100" && u.exceeded),
+        "expected abstract_num_per_100 alert"
+    );
+    assert!(
+        rep.upper_findings
+            .iter()
+            .any(|u| u.metric == "results_data_first_ratio" && u.exceeded),
+        "expected results_data_first_ratio alert"
+    );
+    assert!(
+        rep.band_findings
+            .iter()
+            .any(|b| b.metric == "disc_cite_per_1k" && b.actionable && b.status == "below_p10"),
+        "expected low disc_cite_per_1k alert"
+    );
+
+    let doc = clean_markdown_str(md);
+    let mut bundle = extract_candidates("report_like.md", "zh", "civil-zh-phd", &doc);
+    assert_eq!(bundle.discussion_dialogue.len(), 1);
+    assert_eq!(bundle.claim_vs_log_structure.len(), 1);
+    bundle.discussion_dialogue[0].label = Some("defensive_disclaimer_heavy".into());
+    bundle.claim_vs_log_structure[0].label = Some("experiment_log_dump".into());
+    assert!(bundle.validate_labels().is_ok());
+
+    // Without a Discussion section, `disc_cite_per_1k` must be omitted cleanly.
+    let no_disc = "# 引言\n\n桥梁监测研究进展迅速 [@A2020; @B2021]。\n\n# 结论\n\n该方法有效降低了误差。\n";
+    let rep2 = audit_markdown("nodisc.md", no_disc, &AuditOptions::default()).unwrap();
+    assert!(!rep2.overall.values.contains_key("disc_cite_per_1k"));
+}

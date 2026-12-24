@@ -27,6 +27,12 @@ pub struct CandidateBundle {
     pub result_mechanism: Vec<ParagraphCandidate>,
     pub process_leak: Vec<ParagraphCandidate>,
     pub para_ending: Vec<EndingCandidate>,
+    /// Whole-Discussion candidate judging literature dialogue vs internal disclaimer checklist.
+    #[serde(default)]
+    pub discussion_dialogue: Vec<SectionCandidate>,
+    /// Whole-Results/Method candidate judging claim-driven academic narrative vs experiment log dump.
+    #[serde(default)]
+    pub claim_vs_log_structure: Vec<SectionCandidate>,
 }
 
 /// One paragraph-level candidate (term drift, result mechanism, or process leak).
@@ -148,6 +154,24 @@ pub fn default_allowed_labels() -> BTreeMap<String, Vec<String>> {
             "uncertain".into(),
         ],
     );
+    map.insert(
+        "discussion_dialogue".into(),
+        vec![
+            "literature_dialogue".into(),
+            "internal_only".into(),
+            "defensive_disclaimer_heavy".into(),
+            "uncertain".into(),
+        ],
+    );
+    map.insert(
+        "claim_vs_log_structure".into(),
+        vec![
+            "claim_driven".into(),
+            "mixed_claim_and_log".into(),
+            "experiment_log_dump".into(),
+            "uncertain".into(),
+        ],
+    );
     map
 }
 
@@ -201,6 +225,12 @@ impl CandidateBundle {
         for c in &self.para_ending {
             check("para_ending", &c.id, &c.label, &c.confidence)?;
         }
+        for c in &self.discussion_dialogue {
+            check("discussion_dialogue", &c.id, &c.label, &c.confidence)?;
+        }
+        for c in &self.claim_vs_log_structure {
+            check("claim_vs_log_structure", &c.id, &c.label, &c.confidence)?;
+        }
         Ok(())
     }
 }
@@ -232,6 +262,12 @@ pub fn extract_candidates(
     let mut term_drift = Vec::new();
     let mut intro_paras = Vec::new();
     let mut intro_start = 0usize;
+    let mut disc_paras = Vec::new();
+    let mut disc_start = 0usize;
+    let mut results_paras = Vec::new();
+    let mut results_start = 0usize;
+    let mut method_paras = Vec::new();
+    let mut method_start = 0usize;
     let mut lit_synthesis = Vec::new();
     let mut result_mechanism = Vec::new();
     let mut process_leak = Vec::new();
@@ -330,6 +366,29 @@ pub fn extract_candidates(
                 reason: None,
             });
         }
+
+        // 7 & 8. Section-level collections for Discussion dialogue and Claim-vs-Log structure
+        match p.section {
+            SectionKind::Discussion => {
+                if disc_start == 0 {
+                    disc_start = p.line;
+                }
+                disc_paras.push(p.text.clone());
+            }
+            SectionKind::Results => {
+                if results_start == 0 {
+                    results_start = p.line;
+                }
+                results_paras.push(p.text.clone());
+            }
+            SectionKind::Method => {
+                if method_start == 0 {
+                    method_start = p.line;
+                }
+                method_paras.push(p.text.clone());
+            }
+            _ => {}
+        }
     }
 
     let intro_funnel = if intro_paras.is_empty() {
@@ -346,6 +405,44 @@ pub fn extract_candidates(
         }]
     };
 
+    let discussion_dialogue = if disc_paras.is_empty() {
+        Vec::new()
+    } else {
+        vec![SectionCandidate {
+            id: "disc_001".into(),
+            section: SectionKind::Discussion,
+            start_line: disc_start,
+            paragraphs: disc_paras,
+            label: None,
+            confidence: None,
+            reason: None,
+        }]
+    };
+
+    let mut claim_vs_log_structure = Vec::new();
+    if results_paras.len() >= 3 {
+        claim_vs_log_structure.push(SectionCandidate {
+            id: "struct_results".into(),
+            section: SectionKind::Results,
+            start_line: results_start,
+            paragraphs: results_paras,
+            label: None,
+            confidence: None,
+            reason: None,
+        });
+    }
+    if method_paras.len() >= 4 {
+        claim_vs_log_structure.push(SectionCandidate {
+            id: "struct_method".into(),
+            section: SectionKind::Method,
+            start_line: method_start,
+            paragraphs: method_paras,
+            label: None,
+            confidence: None,
+            reason: None,
+        });
+    }
+
     CandidateBundle {
         source: source.to_owned(),
         language: language.to_owned(),
@@ -359,5 +456,7 @@ pub fn extract_candidates(
         result_mechanism,
         process_leak,
         para_ending,
+        discussion_dialogue,
+        claim_vs_log_structure,
     }
 }

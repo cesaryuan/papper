@@ -83,6 +83,13 @@
       "p90": 80.493,
       "low_diag": null,
       "high_diag": "Excessive lexical diversity / synonym cycling (Carbon 119.4 d=+0.98; Neon 95.9 d=+0.84)"
+    },
+    "disc_cite_per_1k": {
+      "p10": 0.5,
+      "p50": 1.444,
+      "p90": 4.257,
+      "low_diag": "Discussion lacks literature dialogue (reads like an internal audit/disclaimer checklist rather than engaging prior studies)",
+      "high_diag": null
     }
   },
   "upper_bound_rules": {
@@ -139,6 +146,24 @@
       "p90": 0.0,
       "trigger": 1.0,
       "model_bias": "Interrogative section headings are non-standard in engineering journals"
+    },
+    "abstract_num_per_100": {
+      "tier": "C",
+      "p90": 5.412,
+      "trigger": 6.0,
+      "model_bias": "Abstract overloaded with test numbers (Core-8 human P50=1.58, P90=5.41); reads like a test acceptance report"
+    },
+    "case_id_per_1k": {
+      "tier": "C",
+      "p90": 0.335,
+      "trigger": 0.6,
+      "model_bias": "Frequent raw specimen/view/plate IDs in main prose (Core-8 human P50=0.00, P90=0.34); reads like an engineering log"
+    },
+    "results_data_first_ratio": {
+      "tier": "C",
+      "p90": 0.1,
+      "trigger": 0.3,
+      "model_bias": "High share of Results paragraphs opening with Fig./Table/Case IDs instead of claim-first topic sentences"
     }
   },
   "x_protected": [

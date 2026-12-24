@@ -8,6 +8,7 @@ pub mod metrics_en;
 pub mod metrics_zh;
 pub mod profile;
 pub mod report;
+pub mod structure;
 
 use crate::candidates::{CandidateBundle, extract_candidates};
 use crate::clean::{CleanedDocument, detect_language_from_prose, load_and_clean_file};
@@ -222,11 +223,12 @@ fn run_audit_on_doc(
     resolution: ProfileResolution,
     options: &AuditOptions,
 ) -> AuditReport {
-    let (overall, hits) = if profile.language == "zh" {
+    let (mut overall, mut hits) = if profile.language == "zh" {
         evaluate_zh(&doc.paragraphs, &doc.headings, true)
     } else {
         evaluate_en(&doc.paragraphs, &doc.headings, true)
     };
+    structure::evaluate_report_structure(doc, &profile.language, &mut overall, &mut hits, true);
     let sections = if options.section_breakdown {
         if profile.language == "zh" {
             evaluate_zh_sections(doc)
@@ -386,9 +388,11 @@ pub fn format_text_report(report: &AuditReport, max_hits_per_rule: usize) -> Str
         let limit = if max_hits_per_rule == 0 { usize::MAX } else { max_hits_per_rule };
         for ((tier, rule), items) in grouped {
             let first = items[0];
-            // Clearly annotate F-tier hits whose document density is still below trigger so agents
-            // do not delete isolated normal occurrences (e.g., a single `within`).
-            let trigger_note = if tier == "F" && !f_rule_exceeded(&rule, &exceeded_rules) {
+            // Clearly annotate F/C density hits whose document metric is still below trigger so
+            // agents do not touch isolated normal occurrences (e.g. a single `within` or one case ID).
+            let trigger_note = if matches!(tier.as_str(), "F" | "C")
+                && !density_rule_exceeded(&rule, &exceeded_rules)
+            {
                 " [below trigger; keep unless redundant]"
             } else {
                 ""
@@ -425,8 +429,8 @@ pub fn format_text_report(report: &AuditReport, max_hits_per_rule: usize) -> Str
     out
 }
 
-/// Map localized F-tier rule names to their corresponding profile upper-bound metric key.
-fn f_rule_exceeded(rule: &str, exceeded_metrics: &HashSet<&str>) -> bool {
+/// Map localized F/C density rule names to their corresponding profile upper-bound metric key.
+fn density_rule_exceeded(rule: &str, exceeded_metrics: &HashSet<&str>) -> bool {
     let metric = match rule {
         "em_dash_fingerprint" => "em_dash_per_1k",
         "specifically_fingerprint" => "specifically_per_1k",
@@ -435,6 +439,9 @@ fn f_rule_exceeded(rule: &str, exceeded_metrics: &HashSet<&str>) -> bool {
         "workflow_jargon" => "workflow_per_1k",
         "gpt_register_lex" => "gpt_register_per_1k",
         "gemini_register_lex" => "gemini_register_per_1k",
+        "abstract_numeric_overload" => "abstract_num_per_100",
+        "case_id_inventory" => "case_id_per_1k",
+        "data_first_results_opener" => "results_data_first_ratio",
         _ => return true,
     };
     exceeded_metrics.contains(metric)

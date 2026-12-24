@@ -13,7 +13,7 @@ papper audit manuscript.md
 # Include section-level breakdown and save machine-readable JSON
 papper audit manuscript.md --section-breakdown --json -o before.json
 
-# Export 6 semantic-layer candidate groups for closed-label review
+# Export 8 semantic-layer candidate groups for closed-label review
 papper audit manuscript.md --candidates candidates.json
 
 # Generate a before/after Markdown or HTML comparison report
@@ -49,20 +49,21 @@ These distributional metrics show whether a draft drifts too short and fragmente
 - **`sent_len_cv`**: Measures sentence-length variation. Below `P10` indicates flat, monotonous rhythm across all tested LLMs.
 - **`long_sent_ge30_ratio` / `long_sent_ge45_ratio`** and **`commas_per_sent`**: Measure multi-clause academic argumentation depth.
 - **`connector_per_1k`**: Measures explicit causal, contrastive, and progressive academic cohesion.
-- **`passive_sent_ratio`** (English), **`hedge_per_1k`** (English), **`first_person_per_1k`** (English), **`plain_anchor_per_1k`** (Chinese `可以 / 为了 / 一般`), and **`en_mtld` / `zh_mtld`** (lexical diversity to catch synonym cycling): Track authentic human academic register and natural term reuse.
+- **`passive_sent_ratio`** (English), **`hedge_per_1k`** (English), **`first_person_per_1k`** (English), **`plain_anchor_per_1k`** (Chinese `可以 / 为了 / 一般`), **`en_mtld` / `zh_mtld`** (lexical diversity to catch synonym cycling), and **`disc_cite_per_1k`** (Discussion literature-dialogue citation rate, evaluated only when a dedicated Discussion section exists and the Introduction cites prior work): Track authentic human academic register, natural term reuse, and disciplinary dialogue.
 
-### Localized & Fingerprint Tiers (`A / B / F / X`)
+### Localized, Structural Report-Style & Fingerprint Tiers (`A / B / C / F / X`)
 
 Localized hits report line numbers, sections, matched text, and concrete rewrite directions so you can review every edit before changing the manuscript.
 
 - **Tier `A` (Mechanical / High-Confidence)**: Empty grandiosity (`paves the way`, `奠定了坚实基础`, `全面揭示`), framing cliches (`不是……而是……`), interrogative section headings, and colloquial debugging words (`开关`, `手头`, `去掉`).
 - **Tier `B` (Structural Rewrite)**: Inflated AI vocabulary (`pivotal`, `underscore`, `notably`, `intricate`, `seamlessly`), trailing participial wrap-ups (`, thereby highlighting...`), and redundant Chinese topic shells (`对于……而言`, `在……方面`).
+- **Tier `C` (Technical-Report & Structural Cues)**: Document-level indicators that a draft reads like an engineering test report rather than an academic paper—specifically overloaded numeric density in the Abstract (`abstract_num_per_100`), high density of raw sample/view/specimen IDs in body prose (`case_id_per_1k`), and a high fraction of Results paragraphs opening with figure/table/case IDs rather than claim-first findings (`results_data_first_ratio`), alongside adjacent syntactic isomorphism (`iso2_per_100p`). Treat these as author-reviewed restructuring prompts rather than blind deletions.
 - **Tier `F` (Model Fingerprints)**: Features whose direction or density diverges across models (English em-dashes, `specifically` openers, `rather than`, `across / alongside / within` preposition spikes, `workflow` jargon; Chinese semicolons, GPT `因而 / 依据 / 选取 / 考察` and Gemini `涵盖 / 开展 / 依托 / 具备 / 架构` clusters). Review each occurrence in context rather than deleting blindly.
 - **Tier `X` (Protected Academic Conventions)**: Verified human-paper norms that must never be stripped to "remove AI tone", including English passive voice, semicolons, `however`, `furthermore`, `robust`, Chinese `当……时` condition clauses, standard Chinese dissertation transitions (`综上所述`, `具有重要意义`, `值得注意的是`), and coherent paragraph-to-paragraph logical progression.
 
 ## Semantic Layer
 
-Six academic writing defects cannot be measured by surface regex alone. Run `papper audit <manuscript.md> --candidates candidates.json` and have your writing agent label each candidate independently using only the closed labels below, without relying on whole-document impressions.
+Eight academic writing and technical-report defects cannot be measured by surface regex alone. Run `papper audit <manuscript.md> --candidates candidates.json` and have your writing agent label each candidate independently using only the closed labels below, without relying on whole-document impressions.
 
 ### 1. Term Drift (`term_drift`)
 
@@ -105,6 +106,20 @@ Checks final sentences of paragraphs and sections for two opposite distortions: 
 
 - Closed labels: `balanced_scientific` | `empty_grandiosity` | `excessive_self_sabotage` | `uncertain`
 - Edit action: Keep concrete quantitative scope and balanced limitations; cut empty hype and consolidate scattered disclaimers into a dedicated Limitations subsection.
+
+### 7. Discussion Literature Dialogue (`discussion_dialogue`)
+
+Checks the Discussion section as a whole to distinguish genuine dialogue with prior literature and disciplinary implications from an internal-only QA summary or defensive disclaimer list.
+
+- Closed labels: `literature_dialogue` | `internal_only` | `defensive_disclaimer_heavy` | `uncertain`
+- Edit action: Recommend which prior studies or engineering assumptions from the Introduction the author should connect back to, without fabricating citations or unsupported claims.
+
+### 8. Claim-Driven vs Experiment-Log Structure (`claim_vs_log_structure`)
+
+Checks Results and Method sections as a whole to distinguish claim-driven scientific argumentation from a flat engineering-log dump that lists every script, cleaning exception, and secondary ablation with equal weight.
+
+- Closed labels: `claim_driven` | `mixed_claim_and_log` | `experiment_log_dump` | `uncertain`
+- Edit action: Propose a restructuring plan (which paragraphs to lead with scientific claims and which auxiliary diagnostics belong in supplementary material) and wait for author approval before cutting or moving experiments.
 
 ## Agent Revision Workflow
 

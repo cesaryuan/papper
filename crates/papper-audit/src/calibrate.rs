@@ -27,11 +27,12 @@ pub fn calibrate_from_markdown_dir(
     let mut total_units = 0usize;
 
     for (_path, doc) in &root_docs {
-        let (summary, _) = if normalized_lang == "zh" {
+        let (mut summary, mut hits) = if normalized_lang == "zh" {
             evaluate_zh(&doc.paragraphs, &doc.headings, false)
         } else {
             evaluate_en(&doc.paragraphs, &doc.headings, false)
         };
+        crate::structure::evaluate_report_structure(doc, normalized_lang, &mut summary, &mut hits, false);
         if summary.sentences < 10 {
             continue;
         }
@@ -61,6 +62,7 @@ pub fn calibrate_from_markdown_dir(
             "semicolon_per_1k",
             "plain_anchor_per_1k",
             "zh_mtld",
+            "disc_cite_per_1k",
         ]
     } else {
         &[
@@ -74,6 +76,7 @@ pub fn calibrate_from_markdown_dir(
             "hedge_per_1k",
             "first_person_per_1k",
             "en_mtld",
+            "disc_cite_per_1k",
         ]
     };
 
@@ -89,6 +92,9 @@ pub fn calibrate_from_markdown_dir(
             ("gpt_register_per_1k", "F"),
             ("gemini_register_per_1k", "F"),
             ("iso2_per_100p", "C"),
+            ("abstract_num_per_100", "C"),
+            ("case_id_per_1k", "C"),
+            ("results_data_first_ratio", "C"),
         ]
     } else {
         &[
@@ -101,6 +107,9 @@ pub fn calibrate_from_markdown_dir(
             ("ai_prep_per_1k", "F"),
             ("workflow_per_1k", "F"),
             ("q_headings", "A"),
+            ("abstract_num_per_100", "C"),
+            ("case_id_per_1k", "C"),
+            ("results_data_first_ratio", "C"),
         ]
     };
 

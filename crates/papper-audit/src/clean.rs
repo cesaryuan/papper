@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SectionKind {
+    Abstract,
     Intro,
     Method,
     Results,
@@ -25,6 +26,7 @@ impl SectionKind {
     /// Return a stable lowercase label for reports and JSON keys.
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Abstract => "abstract",
             Self::Intro => "intro",
             Self::Method => "method",
             Self::Results => "results",
@@ -63,6 +65,10 @@ pub struct HeadingItem {
 #[derive(Clone, Debug)]
 pub struct CleanedDocument {
     pub yaml_lang: Option<String>,
+    /// Cleaned abstract prose extracted from YAML `abstract:` or a body `# Abstract`/`# 摘要` section.
+    pub abstract_text: Option<String>,
+    /// 1-based line number where the abstract begins.
+    pub abstract_line: Option<usize>,
     pub paragraphs: Vec<ProseParagraph>,
     pub headings: Vec<HeadingItem>,
     pub included_files: Vec<std::path::PathBuf>,
@@ -78,6 +84,7 @@ pub fn load_and_clean_file(path: &Path) -> Result<CleanedDocument> {
         .replace("\r\n", "\n")
         .replace('\r', "\n");
     let yaml_lang = extract_yaml_lang(&normalized);
+    let yaml_abstract = extract_yaml_abstract(&normalized);
     let body = markdown_without_yaml_header(&normalized);
     let yaml_line_offset = normalized.len().saturating_sub(body.len());
     let base_line = normalized[..yaml_line_offset]
@@ -90,6 +97,10 @@ pub fn load_and_clean_file(path: &Path) -> Result<CleanedDocument> {
         if expanded.included_files.is_empty() { base_line } else { 0 },
     );
     doc.yaml_lang = yaml_lang;
+    if let Some((line, text)) = yaml_abstract {
+        doc.abstract_line = Some(line);
+        doc.abstract_text = Some(text);
+    }
     doc.included_files = expanded.included_files;
     Ok(doc)
 }
@@ -102,6 +113,7 @@ pub fn clean_markdown_str(raw: &str) -> CleanedDocument {
         .replace("\r\n", "\n")
         .replace('\r', "\n");
     let yaml_lang = extract_yaml_lang(&normalized);
+    let yaml_abstract = extract_yaml_abstract(&normalized);
     let body = markdown_without_yaml_header(&normalized);
     let yaml_line_offset = normalized.len().saturating_sub(body.len());
     let base_line = normalized[..yaml_line_offset]
@@ -110,6 +122,10 @@ pub fn clean_markdown_str(raw: &str) -> CleanedDocument {
         .count();
     let mut doc = clean_markdown_body(body, base_line);
     doc.yaml_lang = yaml_lang;
+    if let Some((line, text)) = yaml_abstract {
+        doc.abstract_line = Some(line);
+        doc.abstract_text = Some(text);
+    }
     doc
 }
 
@@ -148,6 +164,41 @@ pub fn extract_yaml_lang(text: &str) -> Option<String> {
         })
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
+}
+
+/// Extract top-level `abstract` text and its 1-based line number from YAML frontmatter.
+pub fn extract_yaml_abstract(text: &str) -> Option<(usize, String)> {
+    let stripped = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines = stripped.lines();
+    let first = lines.next()?;
+    if first.trim() != "---" {
+        return None;
+    }
+    let mut yaml_lines = Vec::new();
+    let mut abs_line = None;
+    let mut closed = false;
+    for (idx, line) in lines.enumerate() {
+        let t = line.trim();
+        if t == "---" || t == "..." {
+            closed = true;
+            break;
+        }
+        if abs_line.is_none() && t.starts_with("abstract:") {
+            abs_line = Some(idx + 2);
+        }
+        yaml_lines.push(line);
+    }
+    if !closed {
+        return None;
+    }
+    let mapping: serde_yaml::Value = serde_yaml::from_str(&yaml_lines.join("\n")).ok()?;
+    let raw = mapping.get("abstract")?.as_str()?;
+    let cleaned = strip_inline_markup(&raw.replace('\n', " "));
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some((abs_line.unwrap_or(1), cleaned))
+    }
 }
 
 /// Detect whether prose is predominantly Chinese (`zh`) or English (`en`) via Han vs Latin ratio.
@@ -204,16 +255,30 @@ fn clean_markdown_body(body: &str, base_line_offset: usize) -> CleanedDocument {
 
     let mut para_lines: Vec<String> = Vec::new();
     let mut para_start_line = 0usize;
+    let mut body_abstract_parts: Vec<String> = Vec::new();
+    let mut body_abstract_line: Option<usize> = None;
 
     let flush_para = |para_lines: &mut Vec<String>,
                       para_start: &mut usize,
                       sec: SectionKind,
-                      out: &mut Vec<ProseParagraph>| {
+                      out: &mut Vec<ProseParagraph>,
+                      abs_parts: &mut Vec<String>,
+                      abs_line: &mut Option<usize>| {
         if para_lines.is_empty() {
             return;
         }
-        // Exclude back-matter (References, Acknowledgements, Appendix) from main prose metrics.
-        if sec != SectionKind::BackMatter {
+        // Keep Abstract separated from main body prose so existing body baselines stay invariant,
+        // while exposing cleaned Abstract text for structural report-style checks.
+        if sec == SectionKind::Abstract {
+            let raw = para_lines.join(" ");
+            let text = strip_inline_markup(&raw);
+            if !text.is_empty() {
+                if abs_line.is_none() {
+                    *abs_line = Some(*para_start);
+                }
+                abs_parts.push(text);
+            }
+        } else if sec != SectionKind::BackMatter {
             let raw = para_lines.join(" ");
             let text = strip_inline_markup(&raw);
             let lexical_text = strip_citations_and_footnotes(&text);
@@ -245,7 +310,7 @@ fn clean_markdown_body(body: &str, base_line_offset: usize) -> CleanedDocument {
             continue;
         }
         if trimmed.starts_with("<!--") {
-            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs);
+            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs, &mut body_abstract_parts, &mut body_abstract_line);
             if !trimmed.contains("-->") {
                 in_html_comment = true;
             }
@@ -257,7 +322,7 @@ fn clean_markdown_body(body: &str, base_line_offset: usize) -> CleanedDocument {
         if fence.is_none()
             && let Some((colons, rest)) = parse_div_fence(trimmed)
         {
-            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs);
+            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs, &mut body_abstract_parts, &mut body_abstract_line);
             if rest.is_empty() {
                 // Closing fence: pop matching top Div if present.
                 if let Some(&(open_len, _)) = div_stack.last()
@@ -287,7 +352,7 @@ fn clean_markdown_body(body: &str, base_line_offset: usize) -> CleanedDocument {
             continue;
         }
         if let Some((f_char, f_len)) = parse_code_fence(trimmed) {
-            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs);
+            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs, &mut body_abstract_parts, &mut body_abstract_line);
             fence = Some((f_char, f_len));
             continue;
         }
@@ -300,7 +365,7 @@ fn clean_markdown_body(body: &str, base_line_offset: usize) -> CleanedDocument {
             continue;
         }
         if trimmed.starts_with("$$") {
-            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs);
+            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs, &mut body_abstract_parts, &mut body_abstract_line);
             if trimmed.matches("$$").count() < 2 {
                 in_math = true;
             }
@@ -318,7 +383,7 @@ fn clean_markdown_body(body: &str, base_line_offset: usize) -> CleanedDocument {
             continue;
         }
         if trimmed.starts_with("<div") && is_figure_div_tag(trimmed) {
-            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs);
+            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs, &mut body_abstract_parts, &mut body_abstract_line);
             if !trimmed.contains("</div>") {
                 in_fig_div_depth = 1;
             }
@@ -337,14 +402,14 @@ fn clean_markdown_body(body: &str, base_line_offset: usize) -> CleanedDocument {
             in_footnote_def = false;
         }
         if is_footnote_def_line(trimmed) {
-            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs);
+            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs, &mut body_abstract_parts, &mut body_abstract_line);
             in_footnote_def = true;
             continue;
         }
 
         // Blank line terminates paragraph
         if trimmed.is_empty() {
-            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs);
+            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs, &mut body_abstract_parts, &mut body_abstract_line);
             continue;
         }
 
@@ -353,7 +418,7 @@ fn clean_markdown_body(body: &str, base_line_offset: usize) -> CleanedDocument {
         //    - If the document begins with a single H1 title (which maps to `Other`), H2 headings
         //      become the section-switching level so standard `# Title` + `## Introduction` works.
         if let Some((level, title)) = parse_atx_heading(trimmed) {
-            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs);
+            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs, &mut body_abstract_parts, &mut body_abstract_line);
             let mapped = classify_heading(&title);
             let major = match section_heading_level {
                 None => {
@@ -383,11 +448,11 @@ fn clean_markdown_body(body: &str, base_line_offset: usize) -> CleanedDocument {
 
         // 8. Pipe tables without leading `|` (detect header row via lookahead separator row `---|---`)
         if trimmed.contains('|') && lines.get(idx + 1).is_some_and(|next| is_pipe_table_sep(next.trim())) {
-            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs);
+            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs, &mut body_abstract_parts, &mut body_abstract_line);
             continue;
         }
         if is_pipe_table_sep(trimmed) || is_non_prose_line(trimmed) {
-            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs);
+            flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs, &mut body_abstract_parts, &mut body_abstract_line);
             continue;
         }
 
@@ -396,10 +461,18 @@ fn clean_markdown_body(body: &str, base_line_offset: usize) -> CleanedDocument {
         }
         para_lines.push(trimmed.to_owned());
     }
-    flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs);
+    flush_para(&mut para_lines, &mut para_start_line, cur_sec, &mut paragraphs, &mut body_abstract_parts, &mut body_abstract_line);
+
+    let abstract_text = if body_abstract_parts.is_empty() {
+        None
+    } else {
+        Some(body_abstract_parts.join(" "))
+    };
 
     CleanedDocument {
         yaml_lang: None,
+        abstract_text,
+        abstract_line: body_abstract_line,
         paragraphs,
         headings,
         included_files: Vec::new(),
@@ -500,6 +573,13 @@ pub fn classify_heading(title: &str) -> SectionKind {
         || title.contains("攻读")
     {
         return SectionKind::BackMatter;
+    }
+    if low == "abstract"
+        || low.ends_with(" abstract")
+        || title.trim() == "摘要"
+        || title.trim() == "摘 要"
+    {
+        return SectionKind::Abstract;
     }
     if low.contains("introduc")
         || low.contains("background")

@@ -129,6 +129,8 @@ fn summarize_semantic(bundle: &CandidateBundle) -> Vec<(String, BTreeMap<String,
     collect("result_mechanism", bundle.result_mechanism.iter().map(|c| &c.label).collect());
     collect("process_leak", bundle.process_leak.iter().map(|c| &c.label).collect());
     collect("para_ending", bundle.para_ending.iter().map(|c| &c.label).collect());
+    collect("discussion_dialogue", bundle.discussion_dialogue.iter().map(|c| &c.label).collect());
+    collect("claim_vs_log_structure", bundle.claim_vs_log_structure.iter().map(|c| &c.label).collect());
     rows
 }
 
