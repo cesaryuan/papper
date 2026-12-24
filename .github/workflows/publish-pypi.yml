@@ -12,6 +12,8 @@ on:
       - "Cargo.lock"
       - ".cargo/**"
       - "crates/**"
+      - "defaults/**"
+      - "docs/*.md"
       - "tools/**"
       - "pyproject.toml"
       - "pandoc/**"
@@ -126,7 +128,7 @@ jobs:
             ~/.cargo/git
             .pmt/native-target
           # Source changes need new immutable snapshots, even without a lockfile change.
-          key: native-v3-${{ matrix.os }}-${{ runner.arch }}-rust-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/**', 'crates/**', 'tools/papper-dev/**', 'pandoc/**', 'template/**', 'scripts/pandoc-server/**', 'src/pandoc_manuscript/mathtype/ole_helper/**', '.github/workflows/publish-pypi.yml') }}-${{ steps.native-sources.outputs.revision }}-${{ hashFiles('src/pandoc_manuscript/mathtype/Times+Symbol 12.eqp') }}
+          key: native-v3-${{ matrix.os }}-${{ runner.arch }}-rust-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/**', 'crates/**', 'defaults/**', 'docs/*.md', 'tools/papper-dev/**', 'pandoc/**', 'template/**', 'scripts/pandoc-server/**', 'src/pandoc_manuscript/mathtype/ole_helper/**', '.github/workflows/publish-pypi.yml') }}-${{ steps.native-sources.outputs.revision }}-${{ hashFiles('src/pandoc_manuscript/mathtype/Times+Symbol 12.eqp') }}
           restore-keys: |
             native-v3-${{ matrix.os }}-${{ runner.arch }}-rust-${{ env.RUSTUP_TOOLCHAIN }}-
             native-v2-${{ matrix.os }}-${{ runner.arch }}-rust-${{ env.RUSTUP_TOOLCHAIN }}-
@@ -286,7 +288,7 @@ jobs:
             ${{ runner.temp }}/pmt-native-cache/cargo/registry
             ${{ runner.temp }}/pmt-native-cache/cargo/git
             ${{ runner.temp }}/pmt-native-cache/target
-          key: native-v3-manylinux_2_28-x86_64-rust-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/**', 'crates/**', 'tools/papper-dev/**', 'pandoc/**', 'template/**', 'scripts/pandoc-server/**', 'src/pandoc_manuscript/mathtype/ole_helper/**', '.github/workflows/publish-pypi.yml') }}-${{ steps.native-sources.outputs.revision }}-${{ hashFiles('src/pandoc_manuscript/mathtype/Times+Symbol 12.eqp') }}
+          key: native-v3-manylinux_2_28-x86_64-rust-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/**', 'crates/**', 'defaults/**', 'docs/*.md', 'tools/papper-dev/**', 'pandoc/**', 'template/**', 'scripts/pandoc-server/**', 'src/pandoc_manuscript/mathtype/ole_helper/**', '.github/workflows/publish-pypi.yml') }}-${{ steps.native-sources.outputs.revision }}-${{ hashFiles('src/pandoc_manuscript/mathtype/Times+Symbol 12.eqp') }}
           restore-keys: |
             native-v3-manylinux_2_28-x86_64-rust-${{ env.RUSTUP_TOOLCHAIN }}-
             native-v2-manylinux_2_28-x86_64-rust-${{ env.RUSTUP_TOOLCHAIN }}-

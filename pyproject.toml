@@ -70,6 +70,11 @@ replace = "[workspace.package]\nversion = \"{new_version}\""
 # Keep --locked release builds valid, without changing third-party crate versions.
 [[tool.bumpversion.files]]
 filename = "Cargo.lock"
+search = "name = \"papper-audit\"\nversion = \"{current_version}\""
+replace = "name = \"papper-audit\"\nversion = \"{new_version}\""
+
+[[tool.bumpversion.files]]
+filename = "Cargo.lock"
 search = "name = \"papper-cli\"\nversion = \"{current_version}\""
 replace = "name = \"papper-cli\"\nversion = \"{new_version}\""
 
