@@ -853,8 +853,11 @@ Header/footer distances do not change the body's page margins. Set sufficient
 top/bottom margins in `docxPageMargins` for the intended content. Paper size,
 other margins, and layout settings carry forward. A page-number restart does
 not automatically repeat at the next break. Word may move a continuous break
-onto a new page when layout constraints require it. These settings affect DOCX
-only; HTML and LaTeX do not reproduce page stories or section distances.
+onto a new page when layout constraints require it. In HTML, non-continuous
+section breaks and `pageBreak` emit a visual page-break divider on screen and a
+page break when printing, while continuous section breaks and other DOCX-only
+empty span fields are omitted; HTML and LaTeX do not reproduce Word page
+stories or section distances.
 
 ### Page Breaks and Inline Fields
 
@@ -1894,9 +1897,9 @@ BibTeX's name conventions.
 Use table caption attributes for styles, cell text, layout, merging, and
 revision marks; support varies between DOCX, HTML, and LaTeX.
 
-Table styles, cell text styles, cell margins,
-revision attributes, and autofit are supported in DOCX and HTML. Cell spacing,
-row height, and table alignment below are DOCX layout controls. Cell merging
+Table styles, cell text styles, cell margins, table alignment, preferred width,
+column widths, row height, revision attributes, and autofit are supported in
+DOCX and HTML. Cell spacing is reserved for DOCX compatibility. Cell merging
 also runs for LaTeX output; final layout follows that output's table renderer.
 
 ### Custom Table Styles and Borderless Layouts

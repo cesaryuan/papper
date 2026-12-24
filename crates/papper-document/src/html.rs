@@ -45,6 +45,17 @@ pub fn apply_html_page_metadata(effective: &mut EffectiveMetadata) -> Result<()>
     ] {
         effective.pandoc_metadata.insert(name.into(), json!(value));
     }
+    if let Some(raw_width) = &effective.pmt_settings.fields().docx_page_width {
+        let value = serde_json::to_value(raw_width)?;
+        let length = papper_core::style_values::parse_length(&value, "docxPageWidth")?;
+        if length.0 > 0 {
+            let rendered = format!("{:.4}", length.pt());
+            let compact = rendered.trim_end_matches('0').trim_end_matches('.');
+            effective
+                .pandoc_metadata
+                .insert("html-page-width".into(), json!(format!("{compact}pt")));
+        }
+    }
     if let Some((margins, _)) =
         papper_core::page_margins::normalize_page_margins(&effective.pmt_settings)?
     {

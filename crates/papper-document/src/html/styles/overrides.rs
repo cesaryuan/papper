@@ -37,6 +37,15 @@ pub(super) fn caption_override_css(selector: &str, style: &StyleSpec, label: &st
     writer.style(&source, &target, &StyleSpec::zero_paragraph_spacing());
     writer.finish()
 }
+/// Build nested list selectors for TOC levels 1..9 across Pandoc #TOC and .manual-toc.
+fn toc_level_selector(level: u8) -> String {
+    let mut chain = String::from(" > ul > li");
+    for _ in 1..level {
+        chain.push_str(" > ul > li");
+    }
+    format!("#TOC{chain}, .manual-toc{chain}, .manual-toc{chain} > p")
+}
+
 /// Map configured built-in styles to their semantic HTML selectors.
 pub(super) fn override_selector(name: &str) -> Option<String> {
     let key = style_key(name);
@@ -50,6 +59,11 @@ pub(super) fn override_selector(name: &str) -> Option<String> {
         .is_some_and(|level| matches!(level, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))
     {
         alias(&key)
+    } else if let Some(level) = key
+        .strip_prefix("目录")
+        .filter(|level| matches!(*level, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))
+    {
+        format!("toc{level}")
     } else {
         key
     };
@@ -63,10 +77,19 @@ pub(super) fn override_selector(name: &str) -> Option<String> {
         "table" => Some("table, table td, table th".into()),
         "title" => Some("h1.title".into()),
         "subtitle" => Some("p.subtitle".into()),
+        "bibliography" => Some("#refs, #refs .csl-entry".into()),
+        "figure" => Some("figure".into()),
+        "paraequation" => Some(".display.math".into()),
         _ => key
             .strip_prefix("heading")
             .filter(|level| matches!(*level, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))
-            .map(|level| format!("h{level}")),
+            .map(|level| format!("h{level}"))
+            .or_else(|| {
+                key.strip_prefix("toc")
+                    .and_then(|level| level.parse::<u8>().ok())
+                    .filter(|level| (1..=9).contains(level))
+                    .map(toc_level_selector)
+            }),
     }
 }
 

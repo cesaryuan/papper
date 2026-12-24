@@ -74,6 +74,7 @@ pub(super) struct StyleSpec {
     pub(super) cell_left: Option<f64>,
     pub(super) borders: [Option<String>; 6],
     pub(super) header_borders: [Option<String>; 4],
+    pub(super) header_bold: Option<bool>,
     pub(super) paragraph_borders: papper_core::paragraph_borders::ParagraphBorders,
 }
 
@@ -113,7 +114,8 @@ impl StyleSpec {
             cell_top,
             cell_right,
             cell_bottom,
-            cell_left
+            cell_left,
+            header_bold
         );
         // Word can change just the East Asian font; CSS font-family replaces
         // the entire list, so retain the inherited Western font in that case.
@@ -170,7 +172,8 @@ impl StyleSpec {
             cell_top,
             cell_right,
             cell_bottom,
-            cell_left
+            cell_left,
+            header_bold
         );
         for (parent, child) in self.borders.iter_mut().zip(child.borders) {
             if child.is_some() {

@@ -395,7 +395,8 @@ citationNumberRangeDelimiter: "-"  # [1-3]
 ```
 
 Manuscript YAML cannot override this top-level setting. This control applies
-to numeric citation ranges in DOCX; omit it to retain the CSL's range delimiter.
+to numeric citation ranges in DOCX and HTML; omit it to retain the CSL's range
+delimiter.
 
 To add a space after commas between non-consecutive numeric citations, edit the active CSL file's citation layout delimiter. For example, in `pandoc/csl/elsevier-vancouver.csl`, change:
 
@@ -526,11 +527,11 @@ those numbers disabled in Word when you want `false` to produce no line numbers.
 Configure DOCX page margins and custom headers and footers, including how to retain
 reference DOCX settings; margins also determine image sizing width.
 
-Set `docxPageWidth: 18cm` to change the paper width while keeping the height
-and orientation from the reference DOCX. Omit the setting or use `null` to
-keep the reference width. The width must exceed the combined left and right
-margins and cannot exceed 22 inches. With 3 cm margins on both sides of an
-18 cm page, a full-width table has 12 cm available.
+Set `docxPageWidth: 18cm` to change the paper width in DOCX (keeping height and
+orientation from the reference DOCX) and the page canvas width in HTML. Omit
+the setting or use `null` to keep the default width. The width must exceed the
+combined left and right margins and cannot exceed 22 inches. With 3 cm margins
+on both sides of an 18 cm page, a full-width table has 12 cm available.
 
 Set DOCX page margins under `docxPageMargins`. Image sizing uses the resulting
 writable page width. Omitted sides preserve the corresponding reference DOCX

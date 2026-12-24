@@ -11,10 +11,8 @@
 <em>FastNet</em>: Adaptive Sampling</strong> belongs to project <span data-custom-style="Revision Char">P-2026</span> led by Dr. Lin for Annual Conference.</p> <p>Authors: Alice Chen and Bob Zhang. Keywords (default): sampling, evaluation, reproducibility. Keywords (custom): sampling、evaluation、reproducibility. Reviewed: true. Optional subtitle: Draft. Silent optional: [beforeafter].</p> <p>Inline single-block summary: Single-paragraph block summary for P-2026.</p> <p>First note paragraph for <em>FastNet</em>.</p> <p>Second note paragraph led by Dr. Lin.</p> <ul> <li>Lead: Dr. Lin</li> <li>First keyword: sampling</li> </ul> <table id="tbl:meta-values"> <caption>Table 1 Metadata table for FastNet Report</caption> <colgroup> <col> <col> </colgroup> <thead> <tr> <th>Field</th> <th>Value</th> </tr> </thead> <tbody> <tr> <td>Code</td> <td>P-2026</td> </tr> <tr> <td>Venue</td> <td>Annual Conference</td> </tr> </tbody> </table> <div data-custom-style="Para After Table"> <p>Footnote check.<a href="#fn1" id="fnref1" role="doc-noteref">
 <sup>1</sup>
 </a>
-</p> </div> <p>
-<span data-footer='[]{t="meta" key="project.code"} · []{t="pageNum"}' data-header='Section: []{t="meta" key="title"}' data-t="sectionBreak">
-</span>
-</p> <h1 id="sec:next-section">2 Next Section</h1> <p>Section headers and footers also resolve metadata variables such as Alice Chen.</p> <section id="footnotes" role="doc-endnotes"> <hr> <ol> <li id="fn1">
+</p> </div> <div aria-hidden="true">
+</div> <h1 id="sec:next-section">2 Next Section</h1> <p>Section headers and footers also resolve metadata variables such as Alice Chen.</p> <section id="footnotes" role="doc-endnotes"> <hr> <ol> <li id="fn1">
 <p>Prepared for Annual Conference under P-2026.<a href="#fnref1" role="doc-backlink">↩︎</a>
 </p>
 </li> </ol> </section> </main> </body> </html>

@@ -49,6 +49,7 @@ pub(super) fn style_declarations(
     paragraph_metrics: bool,
 ) -> Vec<(&'static str, String)> {
     let points = |value: Option<f64>| value.map(|item| format!("{}pt", general(item)));
+    let distribute = style.alignment.as_deref() == Some("distribute");
     let alignment = style.alignment.as_ref().map(|raw| {
         if matches!(raw.as_str(), "both" | "distribute") {
             "justify".into()
@@ -95,6 +96,8 @@ pub(super) fn style_declarations(
             },
         ),
         ("text-align", alignment),
+        ("text-align-last", distribute.then(|| "justify".into())),
+        ("text-justify", distribute.then(|| "inter-character".into())),
         (
             "text-indent",
             if paragraph_metrics {

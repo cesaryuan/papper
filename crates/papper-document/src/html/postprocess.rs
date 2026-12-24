@@ -536,6 +536,226 @@ fn table_margin_values(table: &HtmlNode) -> Result<Vec<(&'static str, f64)>> {
     Ok(values)
 }
 
+/// Update inline CSS declarations on an element idempotently while keeping unrelated rules.
+fn set_inline_declarations(node: &mut HtmlNode, updates: &[(&str, String)]) {
+    if updates.is_empty() {
+        return;
+    }
+    let existing = node
+        .attribute("style")
+        .unwrap_or("")
+        .trim()
+        .trim_end_matches(';');
+    let mut declarations: Vec<String> = existing
+        .split(';')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .filter(|entry| {
+            let property = entry.split(':').next().unwrap_or_default().trim();
+            !updates
+                .iter()
+                .any(|(key, _)| property.eq_ignore_ascii_case(key))
+        })
+        .map(str::to_owned)
+        .collect();
+    for (key, value) in updates {
+        declarations.push(format!("{key}: {value}"));
+    }
+    let style = format!("{};", declarations.join("; "));
+    if let HtmlNode::Element { attributes, .. } = node {
+        if let Some((_, value)) = attributes.iter_mut().find(|(key, _)| key == "style") {
+            *value = style;
+        } else {
+            attributes.push(("style".into(), style));
+        }
+    }
+}
+
+/// Parse a table's explicit preferred width (`auto`, percentage, or physical length).
+fn parse_table_width(raw: &str) -> Result<(String, bool)> {
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("auto") {
+        return Ok(("auto".into(), false));
+    }
+    if let Some(percent) = trimmed.strip_suffix('%') {
+        let value = percent.trim().parse::<f64>()?;
+        if !(0.02..=100.0).contains(&value) {
+            bail!("expected a percentage between 0.02% and 100%");
+        }
+        return Ok((
+            format!(
+                "{}%",
+                format!("{value:.4}")
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+            ),
+            true,
+        ));
+    }
+    let points = css_points(trimmed)?;
+    if points <= 0.0 {
+        bail!("expected a positive table width");
+    }
+    Ok((format_css_points(points), false))
+}
+
+/// Apply DOCX-compatible table width, column widths, alignment, and row heights in HTML.
+fn apply_table_layout(node: &mut HtmlNode) {
+    if matches!(node, HtmlNode::Element { name, .. } if name == "table") {
+        let table_id = node
+            .attribute("id")
+            .unwrap_or("unnamed table")
+            .to_owned();
+        let mut updates: Vec<(&str, String)> = Vec::new();
+        if let Some(raw_alignment) = table_attribute(node, "alignment") {
+            match raw_alignment.trim().to_ascii_lowercase().as_str() {
+                "left" => {
+                    updates.push(("margin-left", "0".into()));
+                    updates.push(("margin-right", "auto".into()));
+                }
+                "right" => {
+                    updates.push(("margin-left", "auto".into()));
+                    updates.push(("margin-right", "0".into()));
+                }
+                "center" => {
+                    updates.push(("margin-left", "auto".into()));
+                    updates.push(("margin-right", "auto".into()));
+                }
+                _ => eprintln!(
+                    "[WARN] Ignoring invalid table alignment on {table_id}: {raw_alignment}"
+                ),
+            }
+        }
+        let explicit_width = table_attribute(node, "width").and_then(|raw| {
+            match parse_table_width(raw) {
+                Ok(parsed) => Some(parsed),
+                Err(error) => {
+                    eprintln!("[WARN] Ignoring invalid table width on {table_id}: {error}");
+                    None
+                }
+            }
+        });
+        if let Some((width_css, _)) = &explicit_width {
+            updates.push(("width", width_css.clone()));
+        }
+        let col_widths = table_attribute(node, "column_widths").and_then(|raw| {
+            let parsed: Result<Vec<f64>> = raw
+                .split(',')
+                .map(|part| {
+                    let points = css_points(part)?;
+                    if points <= 0.0 {
+                        bail!("column width must be positive");
+                    }
+                    Ok(points)
+                })
+                .collect();
+            match parsed {
+                Ok(widths) if !widths.is_empty() => Some(widths),
+                Ok(_) => None,
+                Err(error) => {
+                    eprintln!("[WARN] Ignoring invalid column_widths on {table_id}: {error}");
+                    None
+                }
+            }
+        });
+        let row_height = table_attribute(node, "row_height").and_then(|raw| {
+            match css_points(raw) {
+                Ok(points) if points > 0.0 => Some(format_css_points(points)),
+                Ok(_) => {
+                    eprintln!("[WARN] Ignoring non-positive row_height on {table_id}: {raw}");
+                    None
+                }
+                Err(error) => {
+                    eprintln!("[WARN] Ignoring invalid row_height on {table_id}: {error}");
+                    None
+                }
+            }
+        });
+        if let Some(widths) = col_widths {
+            let col_count = if let HtmlNode::Element { children, .. } = node {
+                children
+                    .iter()
+                    .find(|child| matches!(child, HtmlNode::Element { name, .. } if name == "colgroup"))
+                    .map(|colgroup| match colgroup {
+                        HtmlNode::Element { children, .. } => children
+                            .iter()
+                            .filter(|child| matches!(child, HtmlNode::Element { name, .. } if name == "col"))
+                            .count(),
+                        _ => 0,
+                    })
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            if col_count == widths.len() {
+                let total: f64 = widths.iter().sum();
+                let is_percent_width = explicit_width
+                    .as_ref()
+                    .is_some_and(|(_, is_percent)| *is_percent);
+                if explicit_width.is_none() {
+                    updates.push(("table-layout", "fixed".into()));
+                    updates.push(("width", format_css_points(total)));
+                }
+                if let HtmlNode::Element { children, .. } = node
+                    && let Some(HtmlNode::Element {
+                        children: col_children,
+                        ..
+                    }) = children.iter_mut().find(
+                        |child| matches!(child, HtmlNode::Element { name, .. } if name == "colgroup"),
+                    )
+                {
+                    let mut width_iter = widths.iter();
+                    for col in col_children {
+                        if matches!(col, HtmlNode::Element { name, .. } if name == "col")
+                            && let Some(&points) = width_iter.next()
+                        {
+                            let css_width = if is_percent_width && total > 0.0 {
+                                format!(
+                                    "{}%",
+                                    format!("{:.4}", (points / total) * 100.0)
+                                        .trim_end_matches('0')
+                                        .trim_end_matches('.')
+                                )
+                            } else {
+                                format_css_points(points)
+                            };
+                            set_inline_declarations(col, &[("width", css_width)]);
+                        }
+                    }
+                }
+            }
+        }
+        set_inline_declarations(node, &updates);
+        if let Some(height) = row_height
+            && let HtmlNode::Element { children, .. } = node
+        {
+            for section in children.iter_mut() {
+                if let HtmlNode::Element {
+                    name,
+                    children: rows,
+                    ..
+                } = section
+                {
+                    if name == "tr" {
+                        set_inline_declarations(section, &[("height", height.clone())]);
+                    } else if matches!(name.as_str(), "thead" | "tbody" | "tfoot") {
+                        for row in rows.iter_mut() {
+                            if matches!(row, HtmlNode::Element { name, .. } if name == "tr") {
+                                set_inline_declarations(row, &[("height", height.clone())]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let HtmlNode::Element { children, .. } = node {
+        for child in children {
+            apply_table_layout(child);
+        }
+    }
+}
+
 /// Add margin variables while retaining unrelated inline styles on each table.
 fn apply_table_cell_margins(node: &mut HtmlNode) {
     if matches!(node, HtmlNode::Element {name, ..} if name == "table") {
@@ -818,7 +1038,12 @@ fn apply_custom_styles(
 }
 
 /// Consume local-format markers after named styles, applying layout to each paragraph.
-fn apply_paragraph_formats(node: &mut HtmlNode) -> Result<()> {
+fn apply_paragraph_formats(
+    node: &mut HtmlNode,
+    styles: Option<&super::styles::ParagraphBorderStyles>,
+    scope: Option<&str>,
+) -> Result<()> {
+    let own_style = node.attribute("data-custom-style").map(str::to_owned);
     if let HtmlNode::Element {
         name,
         attributes,
@@ -832,11 +1057,25 @@ fn apply_paragraph_formats(node: &mut HtmlNode) -> Result<()> {
             let marker = children.iter().enumerate().find_map(|(index, child)| {
                 child
                     .attribute("data-papper-paragraph-format")
-                    .map(|payload| (index, payload.to_owned()))
+                    .map(|payload| {
+                        (
+                            index,
+                            payload.to_owned(),
+                            child
+                                .attribute("data-papper-paragraph-base")
+                                .map(str::to_owned),
+                        )
+                    })
             });
-            if let Some((index, payload)) = marker {
+            if let Some((index, payload, marker_base)) = marker {
                 let format = papper_core::paragraph_format::resolve_scopes(&payload)?;
-                let css = super::styles::paragraph_format_css(&format);
+                let base_name = own_style
+                    .as_deref()
+                    .or(scope)
+                    .or(marker_base.as_deref())
+                    .unwrap_or("Body Text");
+                let base_fonts = styles.map(|styles| styles.font_slots(base_name));
+                let css = super::styles::paragraph_format_css(&format, base_fonts);
                 if let Some(borders) = format.normalized.get("paragraph_borders") {
                     attributes.push(("data-papper-local-borders".into(), borders.to_string()));
                 }
@@ -849,8 +1088,13 @@ fn apply_paragraph_formats(node: &mut HtmlNode) -> Result<()> {
                 }
             }
         }
+        let next_scope = if name == "div" && own_style.is_some() {
+            own_style.as_deref()
+        } else {
+            scope
+        };
         for child in children {
-            apply_paragraph_formats(child)?;
+            apply_paragraph_formats(child, styles, next_scope)?;
         }
     }
     Ok(())
@@ -866,6 +1110,7 @@ fn postprocess_html(
 ) -> Result<String> {
     let normalized = html.replace("\r\n", "\n").replace('\r', "\n");
     let mut document = parse_document(&normalized)?;
+    apply_table_layout(&mut document);
     apply_table_cell_margins(&mut document);
     if let Some(xml) = reference_xml {
         apply_custom_styles(&mut document, xml, metadata, settings)?;
@@ -875,7 +1120,6 @@ fn postprocess_html(
             apply_reply_styles(body, false, false, false);
         }
     }
-    apply_paragraph_formats(&mut document)?;
     let records = if let Some(settings) = settings {
         papper_core::style_values::normalize_docx_style_settings(settings)?.unwrap_or_default()
     } else if let Some(configured) = metadata.get("docxStyle").filter(|value| !value.is_null()) {
@@ -886,6 +1130,7 @@ fn postprocess_html(
     let border_styles = reference_xml
         .map(|xml| super::styles::ParagraphBorderStyles::new(xml, &records))
         .transpose()?;
+    apply_paragraph_formats(&mut document, border_styles.as_ref(), None)?;
     apply_paragraph_borders(&mut document, border_styles.as_ref())?;
     let mut output = "<!DOCTYPE html>\n".to_owned();
     render_node(&document, false, &mut output);
@@ -1022,6 +1267,37 @@ mod tests {
         assert!(output.contains("style=\"color: red; --pmt-table-cell-margin-top: 2.8346pt; --pmt-table-cell-margin-right: 2pt; --pmt-table-cell-margin-bottom: 2.8346pt; --pmt-table-cell-margin-left: 2.8346pt;\""));
         assert!(output.contains("data-cell_margin_bottom=\"-1pt\" style=\"color: blue;\""));
         assert_eq!(output.matches("--pmt-table-cell-margin-top").count(), 1);
+        Ok(())
+    }
+
+    /// Apply table column widths, preferred width, alignment, and row heights idempotently.
+    #[test]
+    fn table_layout_attributes_apply_geometry_and_row_heights_idempotently() -> Result<()> {
+        let source = r#"<html><body>
+<table data-alignment="left" data-column_widths="90pt,110pt" data-row_height="27pt"><colgroup><col style="width: 50%"><col style="width: 50%"></colgroup><tbody><tr><td>A</td><td>B</td></tr></tbody></table>
+<table width="100%" data-column_widths="100pt,300pt" data-autofit="content"><colgroup><col style="width: 50%"><col style="width: 50%"></colgroup><tbody><tr><td>C</td><td>D</td></tr></tbody></table>
+</body></html>"#;
+        let output = postprocess_html_text(source, &json!({}))?;
+        assert!(output.contains("margin-left: 0; margin-right: auto; table-layout: fixed; width: 200pt;"));
+        assert!(output.contains("<col style=\"width: 90pt;\">"));
+        assert!(output.contains("<col style=\"width: 110pt;\">"));
+        assert!(output.contains("<tr style=\"height: 27pt;\">"));
+        assert!(output.contains("style=\"width: 100%;\""));
+        assert!(output.contains("<col style=\"width: 25%;\">"));
+        assert!(output.contains("<col style=\"width: 75%;\">"));
+        assert_eq!(postprocess_html_text(&output, &json!({}))?, output);
+        Ok(())
+    }
+
+    /// Preserve inherited Western/Chinese font slot when a local Div overrides only one slot.
+    #[test]
+    fn local_single_slot_font_inherits_other_font_slot_from_base_style() -> Result<()> {
+        let xml = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:style w:type="paragraph" w:styleId="Body"><w:name w:val="Body Text"/><w:rPr><w:rFonts w:ascii="Times New Roman" w:eastAsia="宋体"/></w:rPr></w:style>
+        </w:styles>"#;
+        let source = r#"<html><head></head><body><main class="pmt-page"><div><p><span data-papper-paragraph-format='[{"fontFamily.chinese":"楷体_GB2312"}]' data-papper-paragraph-base="Body Text"></span>哈尔滨工业大学</p></div></main></body></html>"#;
+        let output = postprocess_html_text_with_styles(source, &json!({}), xml)?;
+        assert!(output.contains(r#"font-family: "Times New Roman", "楷体_GB2312", SimSun, serif;"#));
         Ok(())
     }
 }

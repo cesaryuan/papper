@@ -1,7 +1,4 @@
-<html xmlns="http://www.w3.org/1999/xhtml"> <head> <meta charset="utf-8"> <meta content="width=device-width, initial-scale=1.0, user-scalable=yes" name="viewport"> <title>Manual table of contents</title> </head> <body> <main> <header id="title-block-header"> <h1>Manual table of contents</h1> </header> <p>
-<span data-footer='[]{t="pageNum"}' data-pageformat="upperRoman" data-pagestart="1" data-t="sectionBreak" kind="continuous">
-</span>
-</p> <h1 id="sec:abstract">Abstract</h1> <p>Summary of the study. See methods on page and details on page .</p> <h1 id="sec:contents">Contents</h1> <div> <ul> <li>
+<html xmlns="http://www.w3.org/1999/xhtml"> <head> <meta charset="utf-8"> <meta content="width=device-width, initial-scale=1.0, user-scalable=yes" name="viewport"> <title>Manual table of contents</title> </head> <body> <main> <header id="title-block-header"> <h1>Manual table of contents</h1> </header> <h1 id="sec:abstract">Abstract</h1> <p>Summary of the study. See methods on page and details on page .</p> <h1 id="sec:contents">Contents</h1> <div> <ul> <li>
 <p data-custom-style="Compact">
 <a href="#sec:abstract">Abstract</a>
 </p>
@@ -26,10 +23,6 @@
 <a href="#sec:intro">Introduction</a>
 </li> <li>
 <a href="#sec:methods">Methods</a>
-</li> </ul> </div> <p>
-<span data-pageformat="decimal" data-pagestart="1" data-t="sectionBreak" kind="nextPage">
-</span>
-</p> <h1 id="sec:intro">1 Introduction</h1> <h2 id="sec:background">1.1 Background</h2> <h3 id="sec:motivation">1.1.1 Motivation</h3> <p>Overview text.</p> <p>
-<span data-t="pageBreak">
-</span>
-</p> <h1 id="sec:methods">2 Methods</h1> <h2 id="sec:details">2.1 Details</h2> <p>Detailed discussion.</p> </main> </body> </html>
+</li> </ul> </div> <div aria-hidden="true">
+</div> <h1 id="sec:intro">1 Introduction</h1> <h2 id="sec:background">1.1 Background</h2> <h3 id="sec:motivation">1.1.1 Motivation</h3> <p>Overview text.</p> <div aria-hidden="true">
+</div> <h1 id="sec:methods">2 Methods</h1> <h2 id="sec:details">2.1 Details</h2> <p>Detailed discussion.</p> </main> </body> </html>

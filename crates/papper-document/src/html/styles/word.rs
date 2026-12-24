@@ -138,6 +138,11 @@ fn read_style(node: Node<'_, '_>) -> Result<StyleSpec> {
     {
         *value = border_css(borders.and_then(|item| child(item, side)))?;
     }
+    style.header_bold = boolean(
+        header
+            .and_then(|item| child(item, "rPr"))
+            .and_then(|item| child(item, "b")),
+    );
     Ok(style)
 }
 
@@ -239,6 +244,7 @@ fn read_style_properties(
             table_border(table, "insideV")?,
         ],
         header_borders: Default::default(),
+        header_bold: None,
         paragraph_borders,
     })
 }

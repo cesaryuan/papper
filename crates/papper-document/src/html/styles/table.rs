@@ -115,6 +115,13 @@ pub(super) fn table_geometry_rules(
             CssRule::new(format!("{groups}, {cells}"), vec!["  border: none;".into()])
                 .explain("Reset HTML template borders before applying Word table geometry"),
         );
+        rules.push(
+            CssRule::new(
+                format!("{groups} > tr > th"),
+                vec!["  font-weight: normal;".into()],
+            )
+            .explain("Reset browser default header bolding so Word table firstRow formatting governs cell weight"),
+        );
     }
     // Draw inner edges once, including the boundary between separate row groups.
     if let Some(border) = &style.borders[4] {
@@ -135,6 +142,12 @@ pub(super) fn table_geometry_rules(
         if let Some(border) = border {
             header_declarations.push(format!("  border-{side}: {border};"));
         }
+    }
+    if let Some(bold) = style.header_bold {
+        header_declarations.push(format!(
+            "  font-weight: {};",
+            if bold { "bold" } else { "normal" }
+        ));
     }
     if !header_declarations.is_empty() {
         rules.push(CssRule::new(header, header_declarations).explain(

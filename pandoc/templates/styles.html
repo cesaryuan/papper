@@ -90,6 +90,12 @@ body {
     font-size: 1.8em;
   }
 }
+.pmt-page-break {
+  display: block;
+  height: 0;
+  margin: 1.5em 0;
+  border-top: 1px dashed #d4d4dc;
+}
 @media print {
   html {
     background-color: white;
@@ -112,6 +118,12 @@ body {
   }
   h2, h3, h4 {
     page-break-after: avoid;
+  }
+  .pmt-page-break {
+    border: none;
+    margin: 0;
+    break-before: page;
+    page-break-before: always;
   }
 }
 p {
@@ -287,11 +299,16 @@ table[data-autofit="window"] {
   /* Pandoc writes column-derived widths inline; window autofit must override them. */
   width: 100% !important;
 }
-table[data-autofit="content"] {
+table[data-autofit="content"]:not([width]):not([data-width]) {
   width: auto !important;
 }
 table[data-autofit="fixed"] {
   table-layout: fixed;
+}
+/* Preserve Markdown column alignment on cell paragraphs that inherit Normal justification. */
+:is(.pmt-page, body) :is(td, th)[style*="text-align:"] > p:not([style*="text-align:"]),
+:is(.pmt-page, body) :is(td, th)[style*="text-align:"] > div[data-custom-style] > p:not([style*="text-align:"]) {
+  text-align: inherit;
 }
 table tr {
   line-height: 1;

@@ -21,10 +21,23 @@ use table::*;
 use word::*;
 
 /// Use the same CSS units for a local exception and a shared named style.
+/// When only one font slot (`western` or `chinese`) is overridden locally,
+/// merge the missing slot from the base style so CSS `font-family` keeps both.
 pub(super) fn paragraph_format_css(
     format: &papper_core::paragraph_format::ParagraphFormat,
+    base_fonts: Option<(Option<String>, Option<String>)>,
 ) -> String {
     let mut style = normalized_style_spec(&format.normalized);
+    if style.western_font.is_some() != style.chinese_font.is_some()
+        && let Some((base_west, base_zh)) = base_fonts
+    {
+        if style.western_font.is_none() {
+            style.western_font = base_west;
+        }
+        if style.chinese_font.is_none() {
+            style.chinese_font = base_zh;
+        }
+    }
     // The DOM pass resolves named/local borders before joining adjacent paragraphs.
     style.paragraph_borders = Default::default();
     style_declarations(&style, true)
@@ -48,6 +61,18 @@ impl ParagraphBorderStyles {
         find_style_definition(&self.0, StyleKind::Paragraph, name)
             .map(|style| style.effective.paragraph_borders.clone())
             .unwrap_or_default()
+    }
+
+    /// Return the resolved Western and Chinese font slots for a paragraph style.
+    pub(super) fn font_slots(&self, name: &str) -> (Option<String>, Option<String>) {
+        find_style_definition(&self.0, StyleKind::Paragraph, name)
+            .map(|style| {
+                (
+                    style.effective.western_font.clone(),
+                    style.effective.chinese_font.clone(),
+                )
+            })
+            .unwrap_or((None, None))
     }
 
     /// Retain paragraph indents and collapsed inter-paragraph spacing when joining border edges.
@@ -299,6 +324,39 @@ mod tests {
         assert!(css.find(inherited).unwrap() < css.find(override_rule).unwrap());
         assert_eq!(css.matches("margin-bottom: 6pt;").count(), 1);
         assert!(css.contains("figure figcaption,\nfigure figcaption p {\n  font-size: 10pt;\n}"));
+        Ok(())
+    }
+
+    /// Emit distributed last-line CSS, Bibliography/TOC/Figure/Para Equation overrides, and table header weight.
+    #[test]
+    fn distribute_alignment_and_builtin_semantic_overrides_emit_expected_css() -> Result<()> {
+        let xml = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:style w:type="paragraph" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+          <w:style w:type="table" w:styleId="Table"><w:name w:val="Table"/><w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr></w:tblStylePr></w:style>
+        </w:styles>"#;
+        let css = build_reference_style_css_text(
+            xml,
+            Some(&json!({
+                "Bibliography": {"lineSpacing": 1.2},
+                "TOC 1": {"bold": false, "lineSpacing": 1.2},
+                "Para Equation": {"paragraphSpacing": {"before": "6pt", "after": "6pt"}},
+                "Label": {"type": "paragraph", "basedOn": "Normal", "alignment": "distribute"},
+            })),
+        )?;
+        assert!(css.contains("#refs,\n#refs .csl-entry {\n"));
+        assert!(css.contains("line-height: 1.2;"));
+        assert!(css.contains(".manual-toc > ul > li > p"));
+        assert!(css.contains(".display.math {\n"));
+        assert!(css.contains("font-weight: normal;"));
+        assert!(css.contains("font-weight: bold;"));
+        let used = std::collections::BTreeSet::from([(StyleKind::Paragraph, "Label".into())]);
+        let records = normalize_docx_styles(&json!({
+            "Label": {"type": "paragraph", "basedOn": "Normal", "alignment": "distribute"},
+        }))?;
+        let custom = custom_style_css_text(xml, &used, &records)?;
+        assert!(custom.contains("text-align: justify;"));
+        assert!(custom.contains("text-align-last: justify;"));
+        assert!(custom.contains("text-justify: inter-character;"));
         Ok(())
     }
 }
