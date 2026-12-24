@@ -1,0 +1,124 @@
+{
+  "profile_id": "civil-en-journal",
+  "language": "en",
+  "domain": "Civil & Structural Engineering / Mechanics (CACAIE, Engineering Structures, SHM, Automation in Construction, RESS, AEI, EAAI, JBE)",
+  "calibration_corpus": {
+    "human_docs": 38,
+    "human_units": 228659,
+    "paired_triplets": 10,
+    "models_tested": [
+      "gpt-6.3-astra",
+      "gemini-4-carbon-medium",
+      "gemini-4-neon-medium"
+    ],
+    "notes": "Pre-2023 Core-8 journals exported via cross-page stitched Markdown; validated with 10-pair GPT-6.3 & Gemini Carbon and 7-pair Gemini Neon same-fact controls."
+  },
+  "bidirectional_bounds": {
+    "mean_sent_words": {
+      "p10": 21.1,
+      "p50": 25.36,
+      "p90": 30.2,
+      "low_diag": "GPT-style telegraph fragmentation (paired GPT-6.3 P50=18.5, d=-0.96)",
+      "high_diag": "Gemini-style bloated run-on sentences (Carbon P50=29.6 d=+0.86; Neon P50=29.4 d=+0.51)"
+    },
+    "sent_len_cv": {
+      "p10": 0.40,
+      "p50": 0.51,
+      "p90": 0.67,
+      "low_diag": "Cross-model flat sentence rhythm (GPT/Carbon/Neon all collapse to ~0.32, d=-1.00)",
+      "high_diag": null
+    },
+    "short_sent_le12_ratio": {
+      "p10": 0.06,
+      "p50": 0.14,
+      "p90": 0.27,
+      "low_diag": "Gemini near-zero short declarative sentences (Carbon d=-1.00, Neon d=-0.96)",
+      "high_diag": "Over-fragmented short sentences"
+    },
+    "long_sent_ge30_ratio": {
+      "p10": 0.14,
+      "p50": 0.29,
+      "p90": 0.42,
+      "low_diag": "GPT lacks multi-clause academic syntax (paired GPT-6.3 P50=0.04, d=-1.00)",
+      "high_diag": "Gemini over-packs long clauses (Carbon 0.46 d=+0.82; Neon 0.46 d=+0.47)"
+    },
+    "commas_per_sent": {
+      "p10": 0.90,
+      "p50": 1.39,
+      "p90": 1.90,
+      "low_diag": "Flat single-clause statements (GPT P50=0.75, d=-0.90)",
+      "high_diag": "Excessive nested parentheticals/participial clauses (Carbon 1.95-2.18; Neon 1.98)"
+    },
+    "passive_sent_ratio": {
+      "p10": 0.30,
+      "p50": 0.41,
+      "p90": 0.52,
+      "low_diag": "Over-active voice atypical of civil engineering papers (GPT d=-0.82, Carbon d=-0.42)",
+      "high_diag": null
+    },
+    "connector_per_1k": {
+      "p10": 3.92,
+      "p50": 7.63,
+      "p90": 11.0,
+      "low_diag": "Missing explicit academic discourse cohesion (GPT P50=3.87, d=-0.82)",
+      "high_diag": null
+    },
+    "hedge_per_1k": {
+      "p10": 1.08,
+      "p50": 2.66,
+      "p90": 4.50,
+      "low_diag": "Overconfident/under-hedged claims (Carbon d=-0.74, Neon d=-0.59)",
+      "high_diag": null
+    }
+  },
+  "upper_bound_rules": {
+    "strict_excess_per_1k": {
+      "tier": "B",
+      "p90": 0.29,
+      "trigger": 0.30,
+      "model_bias": "Gemini Carbon (+0.65), Neon (+0.31), and post-2023 journal drift (+0.39)"
+    },
+    "part_tail_per_100s": {
+      "tier": "B",
+      "p90": 2.50,
+      "trigger": 2.50,
+      "model_bias": "Gemini Carbon (+0.74), Neon (+0.63), and post-2023 drift (+0.44)"
+    },
+    "grandiose_per_1k": {
+      "tier": "A",
+      "p90": 0.0,
+      "trigger": 0.01,
+      "model_bias": "Empty elevation (0% in pre-2023 civil baseline)"
+    },
+    "em_dash_per_1k": {
+      "tier": "F",
+      "p90": 0.59,
+      "trigger": 0.80,
+      "model_bias": "Gemini family strong fingerprint (Carbon +0.94, Neon +0.59) vs GPT (-0.50)"
+    },
+    "specifically_per_1k": {
+      "tier": "F",
+      "p90": 0.25,
+      "trigger": 0.50,
+      "model_bias": "Gemini opener habit (19x human in paired Carbon benchmark)"
+    },
+    "rather_than_per_1k": {
+      "tier": "F",
+      "p90": 0.37,
+      "trigger": 0.45,
+      "model_bias": "Gemini Carbon (+0.60) and Neon (+0.29)"
+    },
+    "q_headings": {
+      "tier": "A",
+      "p90": 0.0,
+      "trigger": 1.0,
+      "model_bias": "Interrogative section headings are non-standard in engineering journals"
+    }
+  },
+  "x_protected": [
+    "Passive voice (pre-2023 civil engineering P50 ~40-49%; do not rewrite passive into active to 'sound human')",
+    "Semicolons and colons (both GPT and Gemini underuse them relative to human engineering papers)",
+    "'however' (humans use 3-4.6x more than GPT-6.3 and Gemini Carbon)",
+    "'furthermore' and 'robust' (already high-frequency pre-2023 civil engineering norms)"
+  ]
+}

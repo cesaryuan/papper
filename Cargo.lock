@@ -2551,6 +2551,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "papper-audit"
+version = "0.12.6"
+dependencies = [
+ "anyhow",
+ "html-escape",
+ "papper-core",
+ "regex",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+]
+
+[[package]]
 name = "papper-cli"
 version = "0.12.6"
 dependencies = [
@@ -2558,6 +2572,7 @@ dependencies = [
  "clap",
  "fancy-regex 0.17.0",
  "flate2",
+ "papper-audit",
  "papper-core",
  "papper-document",
  "papper-engine",

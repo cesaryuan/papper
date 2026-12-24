@@ -1,5 +1,6 @@
 //! Command definitions and dispatch for both native executable names.
 
+mod audit;
 mod commands;
 mod convert_csl;
 mod docx_pipeline;
@@ -50,6 +51,8 @@ pub enum CliCommand {
     Clean(CleanArgs),
     /// Diagnose available tools and project resources.
     Doctor(VerboseArgs),
+    /// Audit academic prose and AI-writing signals against calibrated baselines.
+    Audit(AuditArgs),
     #[command(name = "__server", hide = true)]
     NativeServer(ServerArgs),
     #[command(name = "__docx_preview_server", hide = true)]
@@ -96,13 +99,15 @@ pub enum ConfigFormat {
 /// Select the authoring guide content written to standard output.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
 pub enum GuideSection {
-    /// Browse both Markdown syntax and style configuration.
+    /// Browse Markdown syntax, style configuration, and academic audit guides.
     #[default]
     All,
     /// Browse Markdown manuscript syntax.
     Syntax,
     /// Browse reusable style configuration.
     Style,
+    /// Browse academic prose and AI-tone audit workflow and semantic criteria.
+    Audit,
 }
 
 /// Choose which authoring guide to print.
@@ -322,6 +327,104 @@ pub struct ReplyArgs {
     pub output: String,
     #[command(flatten)]
     pub logging: VerboseArgs,
+}
+
+/// Audit academic prose against calibrated human baselines, extract semantic candidates, or compare revisions.
+#[derive(Debug, Args)]
+#[command(
+    after_help = "Examples:\n  papper audit manuscript.md\n  papper audit manuscript.md --section-breakdown --json -o before.json\n  papper audit manuscript.md --candidates candidates.json\n  papper audit report before.md after.md --before before.json --after after.json --out audit-report.md\n  papper audit calibrate --lang en --input ./human_md --out ./audit-profile.json"
+)]
+pub struct AuditArgs {
+    #[command(subcommand)]
+    pub command: Option<AuditCommand>,
+    /// Input Markdown file; defaults to PMT_MANUSCRIPT_FILE or manuscript.md.
+    pub markdown: Option<PathBuf>,
+    /// Input Markdown file instead of the positional MARKDOWN argument.
+    #[arg(short = 'm', long = "manuscript")]
+    pub manuscript: Option<PathBuf>,
+    /// Built-in baseline profile (civil-zh-phd, civil-en-journal) or custom JSON file path.
+    #[arg(long)]
+    pub profile: Option<String>,
+    /// Override language selection (e.g. zh-CN or en); takes precedence over YAML/style/auto-detection.
+    #[arg(long)]
+    pub lang: Option<String>,
+    /// Include per-section metric breakdown (intro, method, results, discussion, conclusion).
+    #[arg(long)]
+    pub section_breakdown: bool,
+    /// Emit machine-readable JSON instead of human-readable terminal text.
+    #[arg(long)]
+    pub json: bool,
+    /// Export 6 academic semantic-layer candidate groups to JSON for agent closed-label review.
+    #[arg(long, value_name = "PATH")]
+    pub candidates: Option<PathBuf>,
+    /// Maximum example hits printed per rule in text mode (0 = unlimited).
+    #[arg(long, default_value_t = 5)]
+    pub max_hits: usize,
+    /// Write the audit output to a file instead of stdout.
+    #[arg(short = 'o', long = "output")]
+    pub output: Option<PathBuf>,
+}
+
+/// Auxiliary subcommands under `papper audit`.
+#[derive(Debug, Subcommand)]
+pub enum AuditCommand {
+    /// Render a before/after Markdown or HTML comparison report from two audit snapshots.
+    Report(AuditReportArgs),
+    /// Calibrate a custom baseline profile JSON from a folder of clean human Markdown papers.
+    Calibrate(AuditCalibrateArgs),
+    /// List bundled baseline profiles and their calibration metadata.
+    Profiles,
+}
+
+/// Arguments for `papper audit report`.
+#[derive(Debug, Args)]
+pub struct AuditReportArgs {
+    /// Original Markdown manuscript before edits.
+    pub before_md: PathBuf,
+    /// Revised Markdown manuscript after edits.
+    pub after_md: PathBuf,
+    /// Pre-edit JSON emitted by `papper audit --json`.
+    #[arg(long = "before")]
+    pub before_json: PathBuf,
+    /// Post-edit JSON emitted by `papper audit --json`.
+    #[arg(long = "after")]
+    pub after_json: PathBuf,
+    /// Optional labeled semantic candidate JSON.
+    #[arg(long)]
+    pub semantic: Option<PathBuf>,
+    /// Report format (`md` or `html`).
+    #[arg(long, value_enum, default_value = "md")]
+    pub format: AuditReportFormat,
+    /// Output report path; omit to write to stdout.
+    #[arg(short = 'o', long = "out")]
+    pub out: Option<PathBuf>,
+}
+
+/// Output format choices for `papper audit report`.
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum AuditReportFormat {
+    Md,
+    Html,
+}
+
+/// Arguments for `papper audit calibrate`.
+#[derive(Debug, Args)]
+pub struct AuditCalibrateArgs {
+    /// Corpus language (`zh` or `en`).
+    #[arg(long)]
+    pub lang: String,
+    /// Directory containing clean human-authored Markdown papers.
+    #[arg(long)]
+    pub input: PathBuf,
+    /// Output JSON path for the calibrated profile.
+    #[arg(short = 'o', long = "out")]
+    pub out: PathBuf,
+    /// Optional identifier written into `profile_id`.
+    #[arg(long)]
+    pub profile_id: Option<String>,
+    /// Optional domain description written into `domain`.
+    #[arg(long)]
+    pub domain: Option<String>,
 }
 
 /// Private console-free HTTP child configuration.

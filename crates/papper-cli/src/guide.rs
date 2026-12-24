@@ -233,6 +233,7 @@ fn command_links(text: &str) -> String {
             let guide = match file {
                 "manuscript-syntax.md" => "syntax",
                 "style-configuration.md" => "style",
+                "audit-guide.md" => "audit",
                 _ => continue,
             };
             let command = anchor.map_or_else(
@@ -253,7 +254,7 @@ fn command_links(text: &str) -> String {
 pub fn print(args: GuideArgs) -> Result<()> {
     ensure!(
         args.section != GuideSection::All || args.subsection.is_none(),
-        "Select syntax or style before a topic, e.g. `papper guide syntax equations`."
+        "Select syntax, style, or audit before a topic, e.g. `papper guide syntax equations`."
     );
     let syntax = Guide::parse(
         "syntax",
@@ -265,10 +266,16 @@ pub fn print(args: GuideArgs) -> Result<()> {
         "Style Configuration",
         include_str!("../../../docs/style-configuration.md"),
     );
+    let audit = Guide::parse(
+        "audit",
+        "Academic Prose & AI-Tone Audit",
+        include_str!("../../../docs/audit-guide.md"),
+    );
     let guides: &[&Guide<'_>] = match args.section {
-        GuideSection::All => &[&syntax, &style],
+        GuideSection::All => &[&syntax, &style, &audit],
         GuideSection::Syntax => &[&syntax],
         GuideSection::Style => &[&style],
+        GuideSection::Audit => &[&audit],
     };
     let mut output = String::new();
     for guide in guides {

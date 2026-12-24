@@ -26,6 +26,7 @@ papper-document.workspace = true
 papper-engine.workspace = true
 papper-server.workspace = true
 papper-platform.workspace = true
+papper-audit.workspace = true
 serde.workspace = true
 regex.workspace = true
 roxmltree.workspace = true

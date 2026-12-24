@@ -48,6 +48,7 @@ pub fn dispatch(command: CliCommand) -> Result<()> {
         CliCommand::Clean(args) => clean(args),
         CliCommand::Setup(args) => crate::tools::setup(&ResourcePaths::discover()?, args.force),
         CliCommand::Doctor(_) => doctor(),
+        CliCommand::Audit(args) => crate::audit::run(args),
         CliCommand::NativeUpdate => crate::tools::run_update_worker(),
         CliCommand::Convert(args) => convert_docx(args),
         CliCommand::BuildReply(args) => crate::reply::build(&args),

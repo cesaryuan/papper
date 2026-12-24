@@ -90,6 +90,7 @@ Papper builds on Pandoc and pandoc-crossref, adding manuscript templates, Word f
 | Deliver editable equations | Native Word equations or editable MathType-compatible objects |
 | Respond to reviewers | DOCX and HTML replies that reuse manuscript item numbers, with optional line-reference lookup |
 | Bring an existing paper into Markdown | DOCX import with supported equation, caption, image, and reference recovery |
+| Audit academic prose and AI-writing signals | Native bidirectional baseline checks, semantic candidate export, and before/after diff reports (`papper audit`) |
 
 English and Chinese starters are included. Chinese builds use localized reference labels, chapter-based figure/table/equation numbering, and a bundled GB/T 7714 citation style; explicit citation styles take priority. HTML previews and JSON exports are also available.
 
@@ -149,6 +150,7 @@ papper guide style docx-text-styles
 | --- | --- |
 | Manuscript YAML, citations, figures, tables, and equations | [`papper guide syntax`](docs/manuscript-syntax.md) |
 | Page layout, fonts, citation styles, and Word settings | [`papper guide style`](docs/style-configuration.md) |
+| Academic prose audit, baselines, and semantic review workflow | [`papper guide audit`](docs/audit-guide.md) |
 | DOCX import and optional reference recovery | [Import guide](docs/DOCX_IMPORT.md) |
 | Editor integration and the local HTML API | [Runtime and integration](docs/RUNTIME_AND_INTEGRATION.md) |
 | Source builds and validation | [Development](DEVELOPMENT.md) |

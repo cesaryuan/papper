@@ -39,9 +39,13 @@ fn guides_are_compact_and_topics_preserve_complete_examples() {
     let style = output(&["style"]);
     assert!(style.len() < output(&["style", "--full"]).len() / 5);
     assert!(!style.contains("Optional rasterization control"));
+    let audit = output(&["audit"]);
+    assert!(audit.len() < output(&["audit", "--full"]).len() / 3);
+    assert!(audit.contains("semantic-layer"));
     let both = output(&[]);
     assert!(both.contains(&syntax));
     assert!(both.contains(&style));
+    assert!(both.contains(&audit));
 }
 
 /// Verify parent navigation and child retrieval without leaking sibling examples.

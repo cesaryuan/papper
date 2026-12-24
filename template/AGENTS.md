@@ -1,4 +1,4 @@
-For manuscript Markdown and YAML syntax, run `papper guide syntax`. For reusable formatting and build settings, run `papper guide style`. These commands list topics with brief descriptions; read only the relevant topic using `papper guide syntax <topic>` or `papper guide style <topic>`. Parent topics list their subtopics. Use `--full` only when you need the complete guide.
+For manuscript Markdown and YAML syntax, run `papper guide syntax`. For reusable formatting and build settings, run `papper guide style`. For academic prose and AI-tone auditing against calibrated baselines, run `papper guide audit`. These commands list topics with brief descriptions; read only the relevant topic using `papper guide syntax <topic>`, `papper guide style <topic>`, or `papper guide audit <topic>`. Parent topics list their subtopics. Use `--full` only when you need the complete guide.
 
 For Word import, run `papper guide syntax importing-word-documents`; for reviewer responses, run `papper guide syntax reviewer-replies`. The [Papper README](https://github.com/cesaryuan/papper#documentation) links to separate import, editor integration, development, and release guides. Those repository documents are not copied into manuscript projects.
 
@@ -87,6 +87,7 @@ Write pseudocode as a one-column pipe table. Use bold control words such as `**f
 - Do not add bold or italics for emphasis in body text
 
 **Editing heuristics:**
+- After completing a draft, run `papper audit manuscript.md --section-breakdown` (and `--candidates` when doing semantic review) following `papper guide audit` before revising prose
 - Split long or awkward sentences when clarity improves, but preserve technical meaning
 - Prefer coherent narrative paragraphs over short bullets
 - Avoid opening a paragraph with a bare cross-reference such as `[@fig:case] shows`; state the point first, then attach the reference

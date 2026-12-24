@@ -90,6 +90,7 @@ Papper 基于 Pandoc 和 pandoc-crossref，将论文模板、Word 排版和审�
 | 交付可编辑公式 | Word 原生公式或可编辑的 MathType 兼容对象 |
 | 回复审稿意见 | 复用主稿编号的 DOCX、HTML 审稿回复，以及可选的行号定位 |
 | 接入已有 Word 稿件 | DOCX 导入，恢复支持的公式、题注、图片和引用关系 |
+| 量化检测论文味与 AI 味 | 原生双向基线体检、语义层候选导出与改前/改后对比报告（`papper audit`） |
 
 内置中英文模板。中文构建提供本地化引用前缀、按章节编号的图表公式和 GB/T 7714 引文样式，显式指定的引文样式优先。也支持 HTML 预览和 JSON 导出。
 
@@ -149,6 +150,7 @@ papper guide style docx-text-styles
 | --- | --- |
 | 稿件 YAML、引文、图表和公式语法 | [`papper guide syntax`](docs/manuscript-syntax.md) |
 | 页面、字体、引文样式和 Word 设置 | [`papper guide style`](docs/style-configuration.md) |
+| 学术论文味与 AI 味量化检测、基线标定与语义判读指南 | [`papper guide audit`](docs/audit-guide.md) |
 | DOCX 导入与可选的引用恢复 | [导入指南](docs/DOCX_IMPORT.md) |
 | 编辑器集成与本机 HTML API | [运行时与集成文档](docs/RUNTIME_AND_INTEGRATION.md) |
 | 源码构建与验证 | [开发指南](DEVELOPMENT.md) |

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/papper-core", "crates/papper-document", "crates/papper-engine", "crates/papper-server", "crates/papper-platform", "crates/papper-cli", "crates/papper-svg", "tools/papper-dev"]
+members = ["crates/papper-core", "crates/papper-document", "crates/papper-engine", "crates/papper-server", "crates/papper-platform", "crates/papper-audit", "crates/papper-cli", "crates/papper-svg", "tools/papper-dev"]
 exclude = ["scripts/mathtype-rust", "scripts/latex2wmf"]
 resolver = "3"
 
@@ -50,6 +50,7 @@ papper-document = { path = "crates/papper-document" }
 papper-engine = { path = "crates/papper-engine" }
 papper-server = { path = "crates/papper-server" }
 papper-platform = { path = "crates/papper-platform" }
+papper-audit = { path = "crates/papper-audit" }
 docxide-pdf = { version = "=0.23.0", default-features = false }
 
 [profile.release]
