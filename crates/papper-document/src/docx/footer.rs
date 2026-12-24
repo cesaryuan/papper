@@ -59,7 +59,7 @@ fn apply_content(
         .unwrap_or(style_name);
     for block in &mut blocks {
         finalize_page_fields(block, styles)?;
-        format_paragraphs(block, alignment, footer_style, false);
+        format_paragraphs(block, alignment, footer_style, styles, false);
     }
     if blocks.is_empty()
         || !matches!(blocks.last(), Some(Node::Element(element)) if element.name == "w:p")
@@ -151,8 +151,43 @@ pub(super) fn take_rendered_blocks(
     Ok(Some(nodes))
 }
 
+/// Return whether a paragraph style ID represents Pandoc's default body text rather than a custom style.
+fn is_default_story_style(styles: &Element, style_id: &str) -> bool {
+    if matches!(
+        style_id,
+        "Normal" | "BodyText" | "FirstParagraph" | "Compact"
+    ) {
+        return true;
+    }
+    // Bundled/localized reference DOCX files can assign short IDs like "a0" to "Body Text".
+    styles.elements().any(|style| {
+        style.name == "w:style"
+            && style.attr("w:styleId") == Some(style_id)
+            && style
+                .child("w:name")
+                .and_then(|name| name.attr("w:val"))
+                .is_some_and(|name| {
+                    matches!(
+                        name,
+                        "Normal"
+                            | "Body Text"
+                            | "BodyText"
+                            | "First Paragraph"
+                            | "FirstParagraph"
+                            | "Compact"
+                    )
+                })
+    })
+}
+
 /// Set outer paragraph alignment while keeping table cells, list numbering, and custom styles intact.
-fn format_paragraphs(node: &mut Node, alignment: &str, footer_style: &str, in_table: bool) {
+fn format_paragraphs(
+    node: &mut Node,
+    alignment: &str,
+    footer_style: &str,
+    styles: &Element,
+    in_table: bool,
+) {
     let Node::Element(element) = node else {
         return;
     };
@@ -162,9 +197,7 @@ fn format_paragraphs(node: &mut Node, alignment: &str, footer_style: &str, in_ta
         let inherited = properties
             .child("w:pStyle")
             .and_then(|style| style.attr("w:val"));
-        if inherited.is_none_or(|style| {
-            matches!(style, "Normal" | "BodyText" | "FirstParagraph" | "Compact")
-        }) {
+        if inherited.is_none_or(|style| is_default_story_style(styles, style)) {
             properties.word("w:pStyle").set("w:val", footer_style);
         }
         if !in_table {
@@ -172,7 +205,7 @@ fn format_paragraphs(node: &mut Node, alignment: &str, footer_style: &str, in_ta
         }
     }
     for child in &mut element.children {
-        format_paragraphs(child, alignment, footer_style, in_table);
+        format_paragraphs(child, alignment, footer_style, styles, in_table);
     }
 }
 
@@ -476,7 +509,7 @@ pub(super) fn section_story(
         .unwrap_or(style_name);
     for block in &mut blocks {
         finalize_page_fields(block, styles)?;
-        format_paragraphs(block, alignment, identifier, false);
+        format_paragraphs(block, alignment, identifier, styles, false);
     }
     if !matches!(blocks.last(), Some(Node::Element(element)) if element.name == "w:p") {
         let mut paragraph = Element::new("w:p");
