@@ -64,6 +64,45 @@ pub fn sentence_sig_zh(sent: &str) -> String {
     format!("{}:{}", parts.len(), buckets.join("-"))
 }
 
+/// Detect Chinese prose em-dashes while ignoring GB/T formula legends (`式中 x —— 含义`),
+/// book/standard titles (`《GB/T ...——...》`), and dashed figure-legend lines (`---`).
+fn find_prose_em_dashes_zh(s: &str) -> Vec<&'static str> {
+    static BOOK_TITLE_RE: OnceLock<Regex> = OnceLock::new();
+    static RAW_DASH_RE: OnceLock<Regex> = OnceLock::new();
+    let no_books = BOOK_TITLE_RE
+        .get_or_init(|| Regex::new(r"《[^》]*》").expect("valid book title regex"))
+        .replace_all(s, " ");
+    let raw_dash_re = RAW_DASH_RE.get_or_init(|| Regex::new(r"——|--").expect("valid dash regex"));
+    let mut found = Vec::new();
+    for m in raw_dash_re.find_iter(&no_books) {
+        let token = m.as_str();
+        if token == "--" {
+            let prev_hyphen = no_books[..m.start()].ends_with('-');
+            let next_hyphen = no_books[m.end()..].starts_with('-');
+            if prev_hyphen || next_hyphen {
+                continue;
+            }
+        }
+        let prefix = no_books[..m.start()].trim_end();
+        let suffix = no_books[m.end()..].trim_start();
+        if prefix.ends_with("式中") || prefix.ends_with("其中") {
+            continue;
+        }
+        let prev_ok = prefix
+            .chars()
+            .last()
+            .is_some_and(|c| is_han(c) || matches!(c, '”' | '」' | '）'));
+        let next_ok = suffix
+            .chars()
+            .next()
+            .is_some_and(|c| is_han(c) || matches!(c, '“' | '「' | '（'));
+        if prev_ok && next_ok {
+            found.push(if token == "——" { "——" } else { "--" });
+        }
+    }
+    found
+}
+
 /// Evaluate Chinese academic metrics and collect line-located A/B/F/X hits.
 pub fn evaluate_zh(
     paragraphs: &[ProseParagraph],
@@ -74,7 +113,6 @@ pub fn evaluate_zh(
     static PROMPT_COLON_RE: OnceLock<Regex> = OnceLock::new();
     static TRANS_DANG_RE: OnceLock<Regex> = OnceLock::new();
     static TRANS_TOPIC_RE: OnceLock<Regex> = OnceLock::new();
-    static EM_DASH_RE: OnceLock<Regex> = OnceLock::new();
     static COLON_RE: OnceLock<Regex> = OnceLock::new();
     static CONN_RE: OnceLock<Regex> = OnceLock::new();
     static COLLOQ_RE: OnceLock<Regex> = OnceLock::new();
@@ -95,7 +133,6 @@ pub fn evaluate_zh(
         Regex::new(r"(?:对于[^，。]{2,14}(?:来说|而言)|就[^，。]{2,12}而言|在[^，。]{2,12}方面)")
             .expect("valid topic shell regex")
     });
-    let em_dash_re = EM_DASH_RE.get_or_init(|| Regex::new(r"——|--").expect("valid em dash regex"));
     let colon_re = COLON_RE.get_or_init(|| Regex::new(r"[\p{Han}A-Za-z）\)][：:]").expect("valid colon regex"));
     let conn_re = CONN_RE.get_or_init(|| {
         Regex::new(r"然而|因此|因而|此外|同时|相比之下|进一步|换言之|基于此|针对上述|为此|综上|一方面|另一方面|由此可见|值得注意的是|研究表明|结果表明|但是|尽管|虽然|由于|从而|进而")
@@ -350,6 +387,15 @@ pub fn evaluate_zh(
         }
 
         for m in colloq_re.find_iter(s) {
+            // Exclude standard statistical sampling phrases (`有放回`/`无放回`/`放回抽样`/`放回总体`).
+            if m.as_str() == "放回"
+                && (s[..m.start()].ends_with('有')
+                    || s[..m.start()].ends_with('无')
+                    || s[m.end()..].starts_with("抽样")
+                    || s[m.end()..].starts_with("总体"))
+            {
+                continue;
+            }
             colloq_cnt += 1;
             if collect_hits {
                 hits.push(AuditHit {
@@ -364,7 +410,7 @@ pub fn evaluate_zh(
             }
         }
 
-        for m in em_dash_re.find_iter(s) {
+        for matched in find_prose_em_dashes_zh(s) {
             em_dash_cnt += 1;
             if collect_hits {
                 hits.push(AuditHit {
@@ -372,7 +418,7 @@ pub fn evaluate_zh(
                     rule: "em_dash_fingerprint".into(),
                     line: *line,
                     section: *sec,
-                    matched: m.as_str().to_owned(),
+                    matched: matched.to_owned(),
                     snippet: truncate_snippet(s, 90),
                     suggestion: "中文土木论文破折号极少；非公式/注释必要时改为逗号或括号".into(),
                 });

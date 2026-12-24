@@ -88,6 +88,20 @@ This pivotal funding note belongs to back-matter.
     assert_eq!(rep.overall.sentences, 1);
     assert!(!rep.hits.iter().any(|h| h.rule == "workflow_jargon"));
     assert!(!rep.hits.iter().any(|h| h.rule == "strict_excess_vocab"));
+
+    // Chinese formula legends (`式中 $Z$ —— ...`), standard titles (`《...——...》`), and
+    // statistical `有放回/无放回抽样` must not false-positive, while prose em-dashes still trigger.
+    let zh_md = "\
+# 方法
+
+依据《GB/T 10125-1997 人造气氛腐蚀试验——盐雾试验》，功能函数可表示为如下形式，式中 $Z$ —— 结构功能函数；$R$ —— 结构抗力。
+抽样过程采用有放回抽样与无放回抽样两种策略。
+桥梁退化源于一个关键因素——拉索长期腐蚀引起的有效截面损失。
+";
+    let zh_rep = audit_markdown("zh_edge.md", zh_md, &AuditOptions::default()).unwrap();
+    let em_hits: Vec<_> = zh_rep.hits.iter().filter(|h| h.rule == "em_dash_fingerprint").collect();
+    assert_eq!(em_hits.len(), 1);
+    assert!(!zh_rep.hits.iter().any(|h| h.rule == "colloquial_or_debug_register"));
 }
 
 /// Short declarative English sentences and headings-only docs must not be erased.
