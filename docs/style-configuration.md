@@ -489,13 +489,17 @@ therefore does not override an image beside the manuscript.
 
 ## DOCX Character Widths
 
-Set `docxBalanceCharacterWidths: true` in `style.yml` to enable Word's
-compatibility option for balancing single-byte and double-byte character
-widths. It applies to the whole DOCX and can affect line breaks in bilingual
-titles and tables on a character grid. Set it to `false` to disable it.
-Omitting it or setting it to `null` preserves the reference document's setting.
-The manuscript's `papperSettings.docxBalanceCharacterWidths` overrides the
-project value. Convert retains this option for documents using a character grid.
+By default, DOCX builds follow Word's language defaults: Chinese documents
+(`lang: zh-CN`, `zh-Hans`, etc.) enable punctuation compression and Word's
+standard East Asian layout compatibility options (including balancing
+single-byte and double-byte character widths), while non-Chinese documents
+leave them disabled.
+
+Set `docxBalanceCharacterWidths: false` in `style.yml` to disable Word's
+character-width balancing (for tighter spaces between Chinese and Latin text or
+numbers), or `true` to enable it in non-Chinese documents. Omitting it or
+setting it to `null` uses the language default. The manuscript's
+`papperSettings.docxBalanceCharacterWidths` overrides the project value.
 
 ## DOCX Line Numbers
 

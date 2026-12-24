@@ -74,7 +74,7 @@
       "description": "是否显示 DOCX 页脚页码"
     },
     "docxBalanceCharacterWidths": {
-      "description": "Word 平衡单字节和双字节字符宽度，影响中英文混排与网格换行，省略时沿用参考文档"
+      "description": "Word 平衡单字节和双字节字符宽度，影响中英文混排间距；省略时中文默认开启、英文默认关闭"
     },
     "tableAutofit": {
       "description": "手写表格默认布局"

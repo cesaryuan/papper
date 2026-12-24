@@ -199,19 +199,6 @@ local function collect_sections(body, rels, entries)
         differentFirstPage=tostring(xml.enabled(xml.child(props, 'titlePg'))),
         format=number and xml.attr(number, 'fmt') or 'decimal'}
       local margins, lines = xml.child(props, 'pgMar'), xml.child(props, 'lnNumType')
-      local grid = xml.child(props, 'docGrid')
-      local mode = grid and xml.attr(grid, 'type') or 'default'
-      local previous = result[#result]
-      if mode ~= 'default' and ({lines=true, linesAndChars=true, snapToChars=true})[mode] then
-        record.gridType = mode
-        local pitch = tonumber(xml.attr(grid, 'linePitch') or '')
-        local spacing = tonumber(xml.attr(grid, 'charSpace') or '0')
-        if pitch and pitch > 0 then record.gridLinePitch = tostring(pitch / 20) .. 'pt' end
-        if spacing then record.gridCharSpacing = ('%.5fpt'):format(spacing / 4096) end
-      elseif previous and previous.gridType and previous.gridType ~= 'default' then
-        -- Word often disables the cover grid at the first chapter by omitting its type.
-        record.gridType = 'default'
-      end
       record.margins = {}
       for _, side in ipairs({'top', 'bottom', 'left', 'right'}) do
         local value = margins and tonumber(xml.attr(margins, side))
@@ -231,6 +218,7 @@ local function collect_sections(body, rels, entries)
         if w and l and r and w > l + r then record.figureWidth = (w - l - r) / 20 end
       end
       record.pageStart = number and xml.attr(number, 'start') or nil
+      local previous = result[#result]
       record.pageFormat = fields.page_format(record.format, previous and previous.format)
       for _, story in ipairs({'header', 'footer'}) do
         record.refs[story] = {}
@@ -489,14 +477,6 @@ function Pandoc(document)
     return marker({inline=fragment})
   end
   local settings = entries['word/settings.xml'] and xml.parse(entries['word/settings.xml'])
-  local balance = xml.child(xml.child(settings, 'compat'), 'balanceSingleByteDoubleByteWidth')
-  for _, section in ipairs(sections) do
-    -- Do not impose East Asian compatibility defaults on a standalone equation or prose import.
-    if balance and (section.gridType == 'linesAndChars' or section.gridType == 'snapToChars') then
-      document.meta.papperSettings.docxBalanceCharacterWidths = xml.enabled(balance)
-      break
-    end
-  end
   local even = settings and xml.enabled(xml.child(settings, 'evenAndOddHeaders')) or false
   local manifest = {records=records, sections=sections, stories={}, globals={}}
   local appended, inherited, cache, style_targets = {}, {header={}, footer={}}, {}, {}
@@ -725,7 +705,7 @@ function Pandoc(document)
   end
   local first = sections[1]
   manifest.initial = had_story or #sections > 1 or first.pageStart ~= nil or first.pageFormat ~= nil
-    or first.differentFirstPage == 'true' or first.gridType == 'linesAndChars' or first.gridType == 'snapToChars'
+    or first.differentFirstPage == 'true'
   local has_layout = manifest.initial or serial > #references + border_count + refs_count + sequence_count + image_count + table_count + direct_count
   -- Directory-only imports must not override the manuscript's default page stories.
   local before_toc = serial

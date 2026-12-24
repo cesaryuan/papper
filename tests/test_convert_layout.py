@@ -534,12 +534,6 @@ def convert_heading_fixture(document, tmp_path: Path, executable: Path, *options
 def test_convert_title_sheet_and_prose_spacing(tmp_path: Path, rust_executable: Path) -> None:
     """A title sheet keeps its blank space and narrow columns without reformatting later prose."""
     document = Document()
-    grid = document.sections[0]._sectPr.find(qn("w:docGrid"))
-    grid.set(qn("w:type"), "linesAndChars")
-    grid.set(qn("w:linePitch"), "380")
-    grid.set(qn("w:charSpace"), "-2048")
-    compat = document.settings.element.find(qn("w:compat"))
-    compat.append(OxmlElement("w:balanceSingleByteDoubleByteWidth"))
     title = document.styles.add_style("Large title", WD_STYLE_TYPE.PARAGRAPH)
     title.font.size = Pt(22)
     title.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -551,8 +545,7 @@ def test_convert_title_sheet_and_prose_spacing(tmp_path: Path, rust_executable: 
     table.columns[1].width = Pt(161)
     table.cell(0, 0).text = "Candidate"
     table.cell(0, 1).text = "Example"
-    section = document.add_section(WD_SECTION_START.NEW_PAGE)
-    section._sectPr.remove(section._sectPr.find(qn("w:docGrid")))
+    document.add_section(WD_SECTION_START.NEW_PAGE)
     document.add_heading("Introduction", level=1)
     prose = document.styles.add_style("正文内容", WD_STYLE_TYPE.PARAGRAPH)
     prose.base_style = document.styles["Body Text"]
@@ -573,10 +566,6 @@ def test_convert_title_sheet_and_prose_spacing(tmp_path: Path, rust_executable: 
     assert [c.width for c in rebuilt.tables[0].columns] == [Pt(92), Pt(161)]
     assert rebuilt.tables[0].cell(0, 1).text == "Example"
     assert rebuilt.tables[0].style.name == "TableNoBorder"
-    first, second = (s._sectPr.find(qn("w:docGrid")) for s in rebuilt.sections)
-    assert first.get(qn("w:charSpace")) == "-2048" and first.get(qn("w:linePitch")) == "380"
-    assert second.get(qn("w:type")) == "default"
-    assert rebuilt.settings.element.find(f"{qn('w:compat')}/{qn('w:balanceSingleByteDoubleByteWidth')}") is not None
     assert rebuilt.styles["Body Text"].paragraph_format.line_spacing == 1.25
     assert rebuilt.styles["Bibliography"].paragraph_format.line_spacing == 1.2
 

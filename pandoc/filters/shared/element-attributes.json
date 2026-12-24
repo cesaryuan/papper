@@ -181,9 +181,6 @@
           "marginBottom": {"description": "本节正文下边距；省略时沿用前节", "valueType": "length"},
           "marginLeft": {"description": "本节正文左边距；省略时沿用前节", "valueType": "length"},
           "marginRight": {"description": "本节正文右边距；省略时沿用前节", "valueType": "length"},
-          "gridType": {"description": "本节 Word 文档网格，default 关闭网格", "valueType": "string", "values": ["default", "lines", "linesAndChars", "snapToChars"]},
-          "gridLinePitch": {"description": "网格行距，须为正长度", "valueType": "length", "suggestions": ["18pt"]},
-          "gridCharSpacing": {"description": "网格字符宽度的增量，可为负长度", "valueType": "length", "suggestions": ["-0.8pt"]},
           "lineNumbers": {"description": "本节行号模式：关闭、连续、每页重编、每节重编；省略时沿用前节", "valueType": "string", "values": ["false", "continuous", "restart-page", "restart-section"]},
           "headerAlignment": {"description": "本节新提供的各类页眉水平对齐，默认 center；必须提供任一页眉内容", "valueType": "string", "values": ["left", "center", "right"]},
           "footerAlignment": {"description": "本节新提供的各类页脚水平对齐，默认 center；必须提供任一页脚内容", "valueType": "string", "values": ["left", "center", "right"]}

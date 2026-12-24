@@ -312,29 +312,6 @@ fn sections(
                     .set(&format!("w:{side}"), distance.to_string());
             }
         }
-        if let Some(mode) = record["gridType"].as_str() {
-            if !matches!(mode, "default" | "lines" | "linesAndChars" | "snapToChars") {
-                bail!("Unsupported sectionBreak gridType: {mode}");
-            }
-            current.word("w:docGrid").set("w:type", mode);
-        }
-        if !record["gridLinePitch"].is_null() {
-            let pitch = length_twips(&record["gridLinePitch"])?;
-            if !(1..=i32::MAX as i64).contains(&pitch) {
-                bail!("sectionBreak gridLinePitch must be a positive length");
-            }
-            current.word("w:docGrid").set("w:linePitch", pitch);
-        }
-        if !record["gridCharSpacing"].is_null() {
-            // Word stores the increment relative to the normal font in 1/4096 pt.
-            let length = papper_core::style_values::parse_length(
-                &record["gridCharSpacing"],
-                "sectionBreak gridCharSpacing",
-            )?;
-            let units = i32::try_from((length.pt() * 4096.).round() as i64)
-                .context("sectionBreak gridCharSpacing is outside the Word range")?;
-            current.word("w:docGrid").set("w:charSpace", units);
-        }
         if let Some(mode) = record["lineNumbers"].as_str() {
             let restart = match mode {
                 "false" => None,

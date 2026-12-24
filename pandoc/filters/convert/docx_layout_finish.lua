@@ -175,8 +175,7 @@ end
 local function section_fragment(section, index, manifest, stories)
   local options = {'t="sectionBreak"', 'kind=' .. fields.quote(index == 1 and 'continuous' or section.kind)}
   for _, key in ipairs({'pageStart', 'pageFormat', 'differentFirstPage', 'headerDistance', 'footerDistance',
-    'marginTop', 'marginBottom', 'marginLeft', 'marginRight', 'lineNumbers',
-    'gridType', 'gridLinePitch', 'gridCharSpacing'}) do
+    'marginTop', 'marginBottom', 'marginLeft', 'marginRight', 'lineNumbers'}) do
     if section[key] ~= nil then options[#options + 1] = key .. '=' .. fields.quote(section[key]) end
   end
   for _, kind in ipairs({'header', 'footer'}) do

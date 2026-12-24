@@ -48,6 +48,106 @@ pub struct DocxMathTypeOptions<'a> {
     pub marked_output: Option<&'a Path>,
 }
 
+/// East Asian compatibility flags written by Chinese Word by default, ordered before compatSetting.
+const EAST_ASIAN_COMPAT_FLAGS: [&str; 7] = [
+    "w:spaceForUL",
+    "w:balanceSingleByteDoubleByteWidth",
+    "w:doNotLeaveBackslashAlone",
+    "w:ulTrailSpace",
+    "w:doNotExpandShiftReturn",
+    "w:adjustLineHeightInTable",
+    "w:useFELayout",
+];
+
+/// Align default East Asian compat flags and punctuation compression with Word's locale defaults.
+fn apply_word_compat_defaults(
+    package: &mut Package,
+    effective: &EffectiveMetadata,
+) -> Result<bool> {
+    let is_chinese = effective
+        .pandoc_metadata
+        .get("lang")
+        .is_some_and(is_chinese_language);
+    let balance = effective
+        .pmt_settings
+        .fields()
+        .docx_balance_character_widths
+        .unwrap_or(is_chinese);
+    let target_spacing = if is_chinese {
+        "compressPunctuation"
+    } else {
+        "doNotCompress"
+    };
+    let desired_flags: Vec<&str> = EAST_ASIAN_COMPAT_FLAGS
+        .iter()
+        .copied()
+        .filter(|&flag| {
+            if flag == "w:balanceSingleByteDoubleByteWidth" {
+                balance
+            } else {
+                is_chinese
+            }
+        })
+        .collect();
+
+    let mut settings = package.xml("word/settings.xml")?;
+    let mut changed = false;
+
+    if let Some(spacing) = settings.child_mut("w:characterSpacingControl") {
+        if spacing.attr("w:val") != Some(target_spacing) {
+            spacing.set("w:val", target_spacing);
+            changed = true;
+        }
+    } else {
+        let mut spacing = xml::Element::new("w:characterSpacingControl");
+        spacing.set("w:val", target_spacing);
+        // Keep characterSpacingControl before compat when absent from a custom reference DOCX.
+        let index = settings
+            .children
+            .iter()
+            .position(|node| matches!(node, xml::Node::Element(el) if el.name == "w:compat"))
+            .unwrap_or(settings.children.len());
+        settings.children.insert(index, xml::Node::Element(spacing));
+        changed = true;
+    }
+
+    let has_existing_flags = settings.child("w:compat").is_some_and(|compat| {
+        compat
+            .elements()
+            .any(|el| EAST_ASIAN_COMPAT_FLAGS.contains(&el.name.as_str()))
+    });
+    if has_existing_flags || !desired_flags.is_empty() {
+        let compat = settings.word("w:compat");
+        let already_matches = {
+            let mut existing = compat
+                .elements()
+                .filter(|el| EAST_ASIAN_COMPAT_FLAGS.contains(&el.name.as_str()));
+            desired_flags.iter().all(|&flag| {
+                existing
+                    .next()
+                    .is_some_and(|el| el.name == flag && el.attrs.is_empty())
+            }) && existing.next().is_none()
+        };
+        if !already_matches {
+            for flag in EAST_ASIAN_COMPAT_FLAGS {
+                compat.remove(flag);
+            }
+            // Compatibility flags precede the version-specific compatSetting entries.
+            for (index, flag) in desired_flags.iter().enumerate() {
+                compat
+                    .children
+                    .insert(index, xml::Node::Element(xml::Element::new(flag)));
+            }
+            changed = true;
+        }
+    }
+
+    if changed {
+        package.set_xml("word/settings.xml", &settings);
+    }
+    Ok(changed)
+}
+
 /// Format and inject equations in one package, then publish the complete DOCX atomically.
 pub fn finalize_docx(
     input: &Path,
@@ -58,23 +158,7 @@ pub fn finalize_docx(
 ) -> Result<()> {
     let mut package = Package::open(input)?;
     let visio_changed = ole::embed_visio(&mut package, input)?;
-    let balance = effective
-        .pmt_settings
-        .fields()
-        .docx_balance_character_widths;
-    if let Some(enabled) = balance {
-        let mut settings = package.xml("word/settings.xml")?;
-        let compat = settings.word("w:compat");
-        compat.remove("w:balanceSingleByteDoubleByteWidth");
-        if enabled {
-            // Compatibility flags precede the version-specific compatSetting entries.
-            compat.children.insert(
-                0,
-                xml::Node::Element(xml::Element::new("w:balanceSingleByteDoubleByteWidth")),
-            );
-        }
-        package.set_xml("word/settings.xml", &settings);
-    }
+    let compat_changed = apply_word_compat_defaults(&mut package, effective)?;
     let custom_properties_changed = package.normalize_custom_properties()?;
     let (changed, equation_terms_tables) = if let Some(options) = postprocess {
         let equation_terms_tables = postprocess_package(&mut package, effective, options)?;
@@ -88,7 +172,7 @@ pub fn finalize_docx(
             std::collections::BTreeSet::new(),
         )
     };
-    let changed = changed || custom_properties_changed || visio_changed || balance.is_some();
+    let changed = changed || custom_properties_changed || visio_changed || compat_changed;
     let report = if let Some(options) = equations {
         if let Some(marked) = options.marked_output {
             // Explicit inspection keeps the pre-conversion DOCX; ordinary

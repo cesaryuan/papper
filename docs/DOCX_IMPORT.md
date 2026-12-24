@@ -332,9 +332,9 @@ Navigation links and table-of-contents bookmarks are cleaned up while retaining 
 
 Leading title sheets separated by section breaks can retain large centered
 titles, fonts, estimated gaps from blank lines, and fixed widths on simple
-borderless tables. Inspect the `sectionBreak` grid settings and the
-`docxBalanceCharacterWidths` option if a title wraps differently. Complex
-tables and floating objects may still need manual layout.
+borderless tables. Adjust `docxBalanceCharacterWidths` if bilingual spacing
+causes a title to wrap differently. Complex tables and floating objects may
+still need manual layout.
 
 Title sheets retain the source document's footer inheritance. Restarting page
 numbering in a later section does not move or clear an earlier page counter.

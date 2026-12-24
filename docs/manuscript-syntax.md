@@ -781,8 +781,6 @@ This section starts on an odd page and has empty headers and footers.
 | `headerAlignment`, `footerAlignment` | `center` for all newly supplied content of that kind; also accepts `left` and `right`. Requires at least one corresponding content option. Local paragraph alignment in multiline Markdown can override it. |
 | `headerDistance`, `footerDistance` | Nonnegative distance from the physical top/bottom edge of the paper to the header/footer. Accepts `pt`, `cm`, `mm`, and `in`; numbers without units mean points. Zero is allowed. Omitted: retain the preceding section's distance. |
 | `marginTop`, `marginBottom`, `marginLeft`, `marginRight` | Nonnegative body margins for the following section. Use the same length units as `headerDistance`. Omitted sides retain the preceding section's value. |
-| `gridType` | Word document grid for this section. Use `lines`, `linesAndChars`, `snapToChars`, or `default` to turn the grid off. Omitted grid settings carry over from the preceding section. |
-| `gridLinePitch`, `gridCharSpacing` | Positive line pitch and signed character width adjustment. For example, `[]{t="sectionBreak" gridType="linesAndChars" gridLinePitch="19pt" gridCharSpacing="-0.8pt"}` enables a compact grid. Use `gridType="default"` on the next section to resume normal layout. |
 | `lineNumbers` | `false`, `continuous`, `restart-page`, or `restart-section`. Omitted: retain the preceding section's mode. |
 
 For Roman front matter and decimal chapters, set the format on each section
@@ -2378,11 +2376,9 @@ after repagination, especially on short final sections.
 For leading title sheets separated by section breaks, Convert recognizes
 centered large text with several blank lines and simple borderless tables.
 It turns empty lines into estimated paragraph spacing and retains fonts, sizes,
-alignment, column widths, and active section grids. Edit the generated paragraph
-blocks and `cols` (`column_widths`) to fine-tune the result. Floating objects, merged
-layout cells, and mixed formatting within a line may require manual adjustment.
-For documents with a character grid, Word's character width compatibility
-setting becomes `papperSettings.docxBalanceCharacterWidths` when present.
+alignment, and column widths. Edit the generated paragraph blocks and `cols`
+(`column_widths`) to fine-tune the result. Floating objects, merged layout
+cells, and mixed formatting within a line may require manual adjustment.
 
 Convert preserves linked even-page footers on title sheets. For example, a
 page number in `footerEven` can appear on the inner cover even when the

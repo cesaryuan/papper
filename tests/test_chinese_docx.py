@@ -319,3 +319,63 @@ def test_chinese_bilingual_bibliography_localizes_english_entries(
     assert "Aktan E，Bartoli I，Glisic B，et al." in text
     assert "2nd ed." in text and "2nd 版." not in text
     assert "[1]" in text and "[2]" in text and "[3]" in text
+
+
+EAST_ASIAN_COMPAT_TAGS = [
+    "spaceForUL",
+    "balanceSingleByteDoubleByteWidth",
+    "doNotLeaveBackslashAlone",
+    "ulTrailSpace",
+    "doNotExpandShiftReturn",
+    "adjustLineHeightInTable",
+    "useFELayout",
+]
+
+
+@pytest.mark.parametrize(
+    ("lang", "balance", "expected_spacing", "expected_flags"),
+    [
+        ("zh-CN", None, "compressPunctuation", EAST_ASIAN_COMPAT_TAGS),
+        ("en-US", None, "doNotCompress", []),
+        (
+            "zh-CN",
+            False,
+            "compressPunctuation",
+            [t for t in EAST_ASIAN_COMPAT_TAGS if t != "balanceSingleByteDoubleByteWidth"],
+        ),
+        ("en-US", True, "doNotCompress", ["balanceSingleByteDoubleByteWidth"]),
+    ],
+)
+def test_docx_word_compat_defaults_follow_language_and_balance_override(
+    tmp_path: Path,
+    lang: str,
+    balance: bool | None,
+    expected_spacing: str,
+    expected_flags: list[str],
+) -> None:
+    """Match Word's default East Asian compat flags and punctuation compression by language."""
+    if not shutil.which("pandoc") or not shutil.which("pandoc-crossref"):
+        pytest.skip("Pandoc and pandoc-crossref are required for the DOCX contract")
+    balance_block = (
+        f"papperSettings:\n  docxBalanceCharacterWidths: {'true' if balance else 'false'}\n"
+        if balance is not None
+        else ""
+    )
+    (tmp_path / "paper.md").write_text(
+        f"---\nlang: {lang}\n{balance_block}---\n\n# 标题\n\n正文内容，含 English 示例。\n",
+        encoding="utf-8",
+    )
+
+    _, output = run_docx_build(tmp_path, [])
+    settings = Document(output).settings.element
+    spacing = settings.find(qn("w:characterSpacingControl"))
+    assert spacing is not None and spacing.get(qn("w:val")) == expected_spacing
+    compat = settings.find(qn("w:compat"))
+    assert compat is not None
+    actual_flags = [
+        child.tag.split("}")[-1]
+        for child in compat
+        if child.tag.split("}")[-1] in EAST_ASIAN_COMPAT_TAGS
+    ]
+    assert actual_flags == expected_flags
+
